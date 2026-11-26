@@ -11,6 +11,19 @@ const byUpdated = <T extends { updated: string }>(a: T, b: T) => b.updated.local
 
 export const useSubjects = () => useVault((s) => s.subjects)
 export const useSubject = (id?: string) => useVault((s) => s.subjects.find((x) => x.id === id))
+export const useRootSubject = (id?: string) =>
+  useVault((s) => {
+    let subject = s.subjects.find((x) => x.id === id)
+    const seen = new Set<string>()
+    while (subject?.parentId && !seen.has(subject.id)) {
+      seen.add(subject.id)
+      const parentId = subject.parentId
+      const parent = s.subjects.find((x) => x.id === parentId)
+      if (!parent) break
+      subject = parent
+    }
+    return subject
+  })
 export const useNote = (id?: string) => useVault((s) => s.notes.find((x) => x.id === id))
 export const useTool = (id?: string) => useVault((s) => s.tools.find((x) => x.id === id))
 export const usePin = (id?: string) => useVault((s) => s.pins.find((x) => x.id === id))

@@ -2,61 +2,57 @@ import { z } from "zod"
 import { translate } from "@/app/i18n"
 import type { BoardSourcePart } from "@/editor/boardSource"
 import { placeNodes, textSize } from "@/features/boards/layout"
+import { measureBoardText } from "@/features/boards/measureBoardText"
 import { BOARD_COLORS, boardBounds, type BoardData, type BoardNode, type BoardNoteRef } from "@/features/boards/model"
 import { AiIncompleteResponseError, chat, type AiConfig, type ChatMessage } from "./client"
+import { placeBoardSections, sourceTables, tableSections, type TableColumns } from "./noteBoardTables"
 import { jsonMessages, readAiJson } from "./readAiJson"
 
 const CHUNK_SIZE = 6500
 const MAX_CHUNKS = 8
-const MAX_CARDS = 20
-const MAX_GROUPS = 6
+const CARD_WIDTH = 352
 
 const asObject = z.record(z.string(), z.unknown())
-const items = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 const objects = (value: unknown): Record<string, unknown>[] =>
-  items(value).flatMap((item) => {
-    const parsed = asObject.safeParse(item)
-    return parsed.success ? [parsed.data] : []
-  })
-const clip = (value: unknown, max: number) => (typeof value === "string" ? value.trim() : "").slice(0, max).trimEnd()
+  Array.isArray(value)
+    ? value.flatMap((item) => {
+        const parsed = asObject.safeParse(item)
+        return parsed.success ? [parsed.data] : []
+      })
+    : []
+const clean = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 const indexOf = (value: unknown) => {
   const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : -1
 }
 
 interface BoardPlan {
-  layout: "map" | "flow"
+  layout: "map" | "flow" | "groups"
   groups: string[]
   cards: { title: string; text: string; group: number; source: number }[]
-  edges: { from: number; to: number; label: string }[]
+  edges: { from: number; to: number }[]
 }
 
-function parsePlan(answer: string): BoardPlan | "insufficient" | undefined {
-  const raw = asObject.safeParse(readAiJson(answer)).data
-  if (!raw) return
-  if (raw.status === "insufficient") return "insufficient"
-  const groups = items(raw.groups)
-    .slice(0, MAX_GROUPS)
-    .map((group) => clip(group, 60))
-  const inputCards = items(raw.cards).slice(0, MAX_CARDS)
-  const cards = objects(inputCards).map((card) => ({
-    title: clip(card.title, 85),
-    text: clip(card.text, 240),
+function parsePlan(raw: Record<string, unknown>): BoardPlan | undefined {
+  const groups = Array.isArray(raw.groups) ? raw.groups.map(clean) : []
+  const inputCards = objects(raw.cards)
+  const cards = inputCards.map((card) => ({
+    title: clean(card.title),
+    text: clean(card.text),
     group: typeof card.group === "string" && groups.includes(card.group.trim()) ? groups.indexOf(card.group.trim()) : indexOf(card.group),
     source: indexOf(card.source),
   }))
-  if (cards.length < 2 || cards.length !== inputCards.length || cards.some((card) => !card.title)) return
-  const edges = objects(raw.edges)
-    .slice(0, 30)
-    .map((edge) => ({ from: indexOf(edge.from), to: indexOf(edge.to), label: clip(edge.label, 65) }))
+  if (cards.length !== (Array.isArray(raw.cards) ? raw.cards.length : 0) || cards.some((card) => !card.title)) return
+  const edges = objects(raw.edges).map((edge) => ({ from: indexOf(edge.from), to: indexOf(edge.to) }))
   const endpoints = edges.flatMap(({ from, to }) => [from, to])
   const oneBased = endpoints.includes(cards.length) && endpoints.every((n) => n >= 1 && n <= cards.length)
-  if (oneBased)
+  if (oneBased) {
     for (const edge of edges) {
       edge.from--
       edge.to--
     }
-  return { layout: raw.layout === "flow" ? "flow" : "map", groups, cards, edges }
+  }
+  return { layout: raw.layout === "flow" || raw.layout === "groups" ? raw.layout : "map", groups, cards, edges }
 }
 
 const invalid = () => new Error(translate("Модель вернула некорректную схему. Попробуй ещё раз."))
@@ -66,165 +62,316 @@ export function boardSourceChunks(parts: BoardSourcePart[]) {
   const chunks: BoardSourcePart[][] = []
   let length = CHUNK_SIZE
   for (const part of parts) {
-    if (length + part.text.length + 32 > CHUNK_SIZE) {
+    if (length + part.text.length + 64 > CHUNK_SIZE) {
       chunks.push([])
       length = 0
     }
     chunks[chunks.length - 1].push(part)
-    length += part.text.length + 32
+    length += part.text.length + 64
   }
   if (chunks.length > MAX_CHUNKS)
     throw new Error(translate("Конспект слишком большой. Выдели нужный раздел и выбери «Создать доску по выделению»."))
   return chunks
 }
 
-const PLAN_PROMPT = `Собери обзорную редактируемую доску из учебного текста. Используй только предоставленные факты и связи. Сохраняй язык, числа, степень уверенности и оговорки. У фрагментов (и тезисов) есть числовой идентификатор источника. Каждая карточка ссылается на один относящийся к ней фрагмент. Краткий текст с несколькими шагами или понятиями можно разложить на две-три карточки. Для одной голой темы или одного неделимого факта верни {"status":"insufficient"}.
-Схема ответа: {"status":"ready","layout":"map","groups":["Название рамки"],"cards":[{"title":"Тезис","text":"Пояснение или пустая строка","group":null,"source":1}],"edges":[{"from":0,"to":1,"label":"Связь или пустая строка"}]}. Индексы карточек и групп идут с 0. group: null означает вне рамки. Для карты первая карточка — главная мысль, вне рамки. Для процесса layout: "flow", карточки по порядку. Размещай карточки в 0–6 смысловых рамках; короткой схеме рамки обычно не нужны. У длинного конспекта 12–20 карточек, у короткого столько, сколько обосновано. Одна мысль на карточку, title до 85 символов, text до 240. Используй Markdown для формул и коротких списков. Проверь, что каждая карточка связана стрелками с остальными, а подписи стрелок дают полезный смысл. Для статьи сохрани вопрос, метод, главные результаты и ограничения, если они есть. Не изобретай причинность, которой в тексте нет.`
+const PLAN_PROMPT = `Построй план редактируемой доски по конспекту. Каждая карточка представляет одну самостоятельную мысль или элемент. Сохраняй явные разделы, порядок шагов, факты, названия, числа, формулы, условия и степень уверенности. Сохраняй язык источника. Сокращай повторы и второстепенные пояснения связного текста. Записи списков обрабатывай отдельно, сохраняя их порядок и идентификаторы. Явные названия разделов используй для рамок. Выделяй новые группы, если они помогают читать материал. Длина и число блоков определяются содержанием.
+Выбери layout: "groups" для независимых разделов, "flow" для процесса с порядком или ветвлениями, "map" для связанных понятий. Добавляй стрелку для подтверждённой иерархии, перехода или зависимости. Независимый блок может остаться без стрелки. Подписи стрелок оставляй пустыми. Группы и карточки нумеруются с 0. source — ID входного фрагмента.
+Приложение перенесёт все строки таблиц самостоятельно. Если передано описание таблицы, верни в tables её block, titleColumn — столбец, по которому можно назвать строку, и groupColumn — столбец, по которому источник задаёт группы, или null. Индексы столбцов начинаются с 0. Все другие ячейки приложение добавит в карточку.
+Формат: {"status":"ready","layout":"groups","groups":["Раздел"],"cards":[{"title":"Мысль","text":"Полное пояснение","group":0,"source":1}],"edges":[{"from":0,"to":1}],"tables":[{"block":2,"titleColumn":0,"groupColumn":null}]}. group: null означает карточку вне рамки. tables и edges могут быть пустыми. Если на входе только таблицы, cards должен быть пустым. Если без таблиц есть только одна неделимая мысль, верни {"status":"insufficient"}.
+Примеры выбора структуры:
+• «Подготовка → Проверка → Отправка» — flow, три карточки, две стрелки по порядку.
+• Разделы «Причины» и «Последствия» со списками независимых наблюдений — две рамки с отдельной карточкой на каждый пункт. Стрелки добавляются только там, где источник связывает наблюдения.
+• Таблица экспериментов с одним измерением в строке — отдай столбец с названием измерения и явно заданным разделом, если он есть. Все значения и строки сохраняет приложение.`
+
+const sourceInput = (part: BoardSourcePart) => ({ source: part.id, text: part.text, kind: part.kind, level: part.level, label: part.label })
 
 export async function generateNoteBoard(
   config: AiConfig,
   key: string,
   title: string,
-  chunks: BoardSourcePart[][],
+  parts: BoardSourcePart[],
   ref: BoardNoteRef,
   onProgress: (message: string) => void,
   signal: AbortSignal,
 ): Promise<{ data: BoardData; fallback: boolean }> {
+  signal.throwIfAborted()
+  const tables = sourceTables(parts)
+  const prose = parts.filter((part) => !part.table)
+  const appendix = prose.filter((part, index) => {
+    if (part.kind !== "heading") return true
+    const next = prose[index + 1]
+    return (next && next.kind !== "heading") || !tables.some((table) => table.label === part.text)
+  })
+  const tableInput = tables
+    .filter((table) => table.groupColumn === undefined)
+    .map(({ block, label, rows }) => ({
+      block,
+      label,
+      columns: rows[0].table.columns,
+      samples: rows.slice(0, 4).map(({ id, table }) => ({ source: id, cells: table.cells.map((cell) => cell.slice(0, 150)) })),
+    }))
+  const proseIds = new Set(appendix.map(({ id }) => id))
+  const readPlan = (raw: Record<string, unknown> | undefined) => {
+    if (!raw || raw.status === "insufficient") return
+    const plan = parsePlan(raw)
+    if (plan?.cards.every(({ source, group }) => proseIds.has(source) && (group === -1 || plan.groups[group]))) return plan
+  }
   const ask = async (messages: ChatMessage[], maxTokens: number) => {
     try {
-      return await chat(config, key, messages, { maxTokens, temperature: 0.15, signal, rejectTruncated: true })
+      return asObject.safeParse(
+        readAiJson(await chat(config, key, messages, { maxTokens, temperature: 0.15, signal, rejectTruncated: true })),
+      ).data
     } catch (error) {
-      if (error instanceof AiIncompleteResponseError) return ""
+      if (error instanceof AiIncompleteResponseError) return
       throw error
     }
   }
-  const parts = chunks.flat()
-  const brief = parts.map(({ id, text }) => ({ source: id, text }))
-  let input = brief
-  if (chunks.length > 1) {
-    input = []
-    for (const [index, chunk] of chunks.entries()) {
-      onProgress(translate("Читаю часть {0} из {1}…", index + 1, chunks.length))
-      const messages = jsonMessages(
-        'Выдели до 8 ключевых тезисов из этой части конспекта. Сохраняй числа, формулы, оговорки и язык. Каждый тезис привяжи к предоставленному source. Верни {"points":[{"source":1,"text":"Тезис до 250 символов"}]}.',
-        chunk.map(({ id, text }) => ({ source: id, text })),
+
+  onProgress(translate("Собираю доску…"))
+  const hasSmallAppendix = appendix.length <= 1 && (appendix[0]?.text.length ?? 0) <= 600
+  if (tables.length && (!config.model.trim() || (!tableInput.length && hasSmallAppendix))) {
+    return { data: await layoutTableBoard(title, tables, new Map(), undefined, appendix, ref), fallback: false }
+  }
+
+  let raw: Record<string, unknown> | undefined
+  let plan: BoardPlan | undefined
+  try {
+    const chunks = boardSourceChunks(appendix)
+    let input = appendix.map(sourceInput)
+    if (chunks.length > 1) {
+      input = []
+      for (const [index, chunk] of chunks.entries()) {
+        onProgress(translate("Читаю часть {0} из {1}…", index + 1, chunks.length))
+        const structured = chunk.filter((part) => part.kind)
+        const prose = chunk.filter((part) => !part.kind)
+        const response = prose.length
+          ? await ask(
+              jsonMessages(
+                'Выдели самостоятельные мысли из связного текста. Сохрани факты, числа, формулы и оговорки. Для каждой мысли укажи ID исходного фрагмента. Формат {"points":[{"source":1,"text":"Мысль"}]}.',
+                prose.map(sourceInput),
+              ),
+              2400,
+            )
+          : undefined
+        const ids = new Set(prose.map((part) => part.id))
+        const points = objects(response?.points)
+          .map((point) => ({ source: indexOf(point.source), text: clean(point.text), kind: undefined, level: undefined, label: undefined }))
+          .filter(({ source, text }) => ids.has(source) && text)
+        input.push(
+          ...[...structured.map(sourceInput), ...(points.length ? points : prose.map(sourceInput))].sort((a, b) => a.source - b.source),
+        )
+      }
+    }
+    onProgress(translate("Собираю доску…"))
+    const request = { title, parts: input, tables: tableInput }
+    raw = await ask(jsonMessages(PLAN_PROMPT, request), 6500)
+    plan = readPlan(raw)
+    if (!tables.length && raw?.status !== "insufficient" && (!plan || plan.cards.length < 2)) {
+      onProgress(translate("Упрощаю схему…"))
+      raw = await ask(
+        jsonMessages(
+          `${PLAN_PROMPT}\nПредыдущий ответ не дал пригодного плана. Верни JSON по указанной схеме, с отдельной карточкой для каждой найденной мысли.`,
+          request,
+        ),
+        6500,
       )
-      const answer = await ask(messages, 1800)
-      const ids = new Set(chunk.map((part) => part.id))
-      const raw = asObject.safeParse(readAiJson(answer)).data
-      const points = objects(raw?.points)
-        .slice(0, 8)
-        .map((point) => ({ source: indexOf(point.source), text: clip(point.text, 250) }))
-        .filter(({ source, text }) => ids.has(source) && text)
-      input.push(...(points.length ? points : chunk.slice(0, 8).map(({ id, text }) => ({ source: id, text: clip(text, 250) }))))
+      plan = readPlan(raw)
+    }
+  } catch (error) {
+    signal.throwIfAborted()
+    if (!tables.length) throw error
+  }
+
+  signal.throwIfAborted()
+  if (tables.length) {
+    const hints = new Map<number, TableColumns>()
+    for (const hint of objects(raw?.tables)) {
+      const table = tables.find(({ block }) => block === indexOf(hint.block))
+      if (!table) continue
+      const width = table.rows.reduce((max, { table }) => Math.max(max, table.cells.length), 0)
+      const groupColumn = indexOf(hint.groupColumn)
+      const titleColumn = indexOf(hint.titleColumn)
+      if (groupColumn < width && titleColumn >= 0 && titleColumn < width && groupColumn !== titleColumn)
+        hints.set(table.block, { groupColumn, titleColumn })
+    }
+    return { data: await layoutTableBoard(title, tables, hints, plan, appendix, ref), fallback: appendix.length > 0 && !plan?.cards.length }
+  }
+
+  if (plan && plan.cards.length >= 2) return { data: await layoutNoteBoard(plan, title, prose, ref), fallback: false }
+  const fallback = fallbackPlan(prose)
+  if (fallback.cards.length < 2) throw raw?.status === "insufficient" ? insufficient() : invalid()
+  return { data: await layoutNoteBoard(fallback, title, prose, ref), fallback: true }
+}
+
+function sourceContent(part: BoardSourcePart) {
+  const title = part.label || part.text.split("\n")[0]
+  const detail = part.text.slice(title.length)
+  return { title, text: (part.label ? detail.replace(/^[.:]/, "") : detail).trim() }
+}
+
+function fallbackPlan(parts: BoardSourcePart[]): BoardPlan {
+  const flow = parts.some(({ text }) => text.includes("→"))
+  const groups: string[] = []
+  const cards: BoardPlan["cards"] = []
+  const edges: BoardPlan["edges"] = []
+  let group = -1
+  for (const part of parts) {
+    if (part.kind === "heading" && parts.some((other) => other.block > part.block && other.kind !== "heading")) {
+      group = groups.push(part.text) - 1
+      continue
+    }
+    const chained = !part.kind && !part.label && part.text.includes("→")
+    const fragments =
+      chained || (parts.length === 1 && !part.kind && !part.label)
+        ? part.text
+            .split(chained ? /\s*→\s*/u : /(?<=[.!?;])\s+|\n+/u)
+            .map((text) => text.trim())
+            .filter(Boolean)
+        : [part.text]
+    for (const [index, text] of fragments.entries()) {
+      if (chained && index > 0) edges.push({ from: cards.length - 1, to: cards.length })
+      cards.push({ ...sourceContent({ ...part, text }), group, source: part.id })
     }
   }
-  onProgress(translate("Собираю доску…"))
-  const answer = await ask(jsonMessages(PLAN_PROMPT, { title, parts: input }), 5200)
-  let plan = parsePlan(answer)
-  if (!plan) {
-    onProgress(translate("Упрощаю схему…"))
-    const request = jsonMessages(
-      'Составь доску из 2–8 тезисов данного текста. Верни {"cards":[{"title":"Тезис","source":1},{"title":"Другой тезис","source":2}]}. source — идентификатор фрагмента из входа, можно повторять. Для текста с одной идеей верни {"status":"insufficient"}.',
-      { title, parts: input },
-    )
-    plan = parsePlan(await ask(request, 1600))
+  return {
+    layout: flow ? "flow" : groups.length > 1 ? "groups" : "map",
+    groups,
+    cards,
+    edges,
   }
-  if (plan && plan !== "insufficient") return { data: await layoutNoteBoard(plan, title, parts, ref), fallback: false }
-
-  const fragments = parts
-    .flatMap((part) => part.text.split(/(?<=[.!?;])\s+|\n+|\s*→\s*/u).map((text) => ({ source: part.id, text: text.trim() })))
-    .filter(({ text }) => /[\p{L}\p{N}]/u.test(text))
-  if (fragments.length < 2) throw plan === "insufficient" ? insufficient() : invalid()
-  const count = Math.min(12, fragments.length)
-  const excerpts = Array.from({ length: count }, (_, index) => fragments[Math.round((index * (fragments.length - 1)) / (count - 1))])
-  const fallback: BoardPlan = {
-    layout: parts.some(({ text }) => text.includes("→")) ? "flow" : "map",
-    groups: [],
-    edges: [],
-    cards: excerpts.map(({ source, text }) => ({
-      source,
-      group: -1,
-      title: text.length <= 85 ? text : `${text.slice(0, 82).trimEnd()}…`,
-      text: text.length <= 85 ? "" : clip(text, 240),
-    })),
-  }
-  return { data: await layoutNoteBoard(fallback, title, parts, ref), fallback: true }
 }
 
-function tipCard(id: string, text: string, note: BoardNoteRef, width: number, color?: string): BoardNode {
+function tipCard(id: string, text: string, note: BoardNoteRef, width = CARD_WIDTH): BoardNode {
   const size = textSize(text, width)
-  return { id, type: "text", text, note, color, x: 0, y: 0, ...size, height: size.height + 26 }
+  return { id, type: "text", text, note, x: 0, y: 0, ...size, height: size.height + 26 }
 }
+
+function sourceRef(ref: BoardNoteRef, part: BoardSourcePart | undefined) {
+  return part ? { ...ref, block: part.block, quote: part.quote } : ref
+}
+
+const cardText = (title: string, text: string) => `### ${title.replace(/\s+/g, " ")}${text ? `\n${text}` : ""}`
+const titleCard = (title: string, ref: BoardNoteRef) => tipCard("source", `# ${title.replace(/\s+/g, " ")}`, ref, 420)
 
 export async function materializeNoteBoard(answer: string, title: string, parts: BoardSourcePart[], ref: BoardNoteRef): Promise<BoardData> {
-  const plan = parsePlan(answer)
-  if (!plan) throw invalid()
-  if (plan === "insufficient") throw insufficient()
+  const raw = asObject.safeParse(readAiJson(answer)).data
+  if (raw?.status === "insufficient") throw insufficient()
+  const plan = raw && parsePlan(raw)
+  if (!plan || plan.cards.length < 2) throw invalid()
   return layoutNoteBoard(plan, title, parts, ref)
 }
 
-async function layoutNoteBoard(plan: BoardPlan, title: string, parts: BoardSourcePart[], ref: BoardNoteRef): Promise<BoardData> {
+async function layoutTableBoard(
+  title: string,
+  tables: ReturnType<typeof sourceTables>,
+  hints: Map<number, TableColumns>,
+  plan: BoardPlan | undefined,
+  appendix: BoardSourcePart[],
+  ref: BoardNoteRef,
+): Promise<BoardData> {
+  const header = titleCard(title, ref)
+  const sections = tableSections(tables, hints, (title, text, row) => tipCard(`row-${row.id}`, cardText(title, text), sourceRef(ref, row)))
+  await measureBoardText([header, ...sections.flatMap(({ cards }) => cards)])
+  const modelPlan = plan?.cards.length ? plan : undefined
+  const extras = await layoutNoteBoard(modelPlan ?? fallbackPlan(appendix), title, appendix, ref, false)
+  return placeBoardSections(header, sections, extras)
+}
+
+async function layoutNoteBoard(
+  plan: BoardPlan,
+  title: string,
+  parts: BoardSourcePart[],
+  ref: BoardNoteRef,
+  showTitle = true,
+): Promise<BoardData> {
   const sources = new Map(parts.map((part) => [part.id, part]))
-  const children = new Map<string, string[]>()
+  const children = new Map<string, BoardNode[]>()
   const data: BoardData = { nodes: [], edges: [] }
-  for (const [index, card] of plan.cards.entries()) {
-    const part = sources.get(card.source)
-    const group = card.group
-    const id = `card-${index}`
-    const text = `### ${card.title.replace(/\s+/g, " ")}${card.text ? `\n${card.text}` : ""}`
-    data.nodes.push(
-      tipCard(
-        id,
-        text,
-        part ? { ...ref, block: part.block, quote: part.quote } : ref,
-        296,
-        index === 0 && plan.layout === "map" ? "5" : undefined,
-      ),
-    )
-    if (plan.groups[group]) {
+  const usedItems = new Set<number>()
+  const originalSections = new Map<number, string>()
+  const groups = [...plan.groups]
+  let section = ""
+  for (const part of parts) {
+    if (part.kind === "heading") section = part.text
+    else if (section) originalSections.set(part.id, section)
+  }
+  const add = (id: string, title: string, text: string, group: number, part: BoardSourcePart | undefined) => {
+    const originalSection = part && originalSections.get(part.id)
+    if (originalSection) {
+      if (!groups.includes(originalSection)) groups.push(originalSection)
+      group = groups.indexOf(originalSection)
+    }
+    const card = tipCard(id, cardText(title, text), sourceRef(ref, part))
+    data.nodes.push(card)
+    if (groups[group]) {
       const frame = `frame-${group}`
       const members = children.get(frame) ?? []
-      members.push(id)
+      members.push(card)
       children.set(frame, members)
     }
   }
-  for (const [index, label] of plan.groups.entries()) {
-    const id = `frame-${index}`
-    if (!children.has(id)) continue
-    data.nodes.unshift({ id, type: "group", label, color: BOARD_COLORS[index], x: 0, y: 0, width: 0, height: 0 })
+  for (const [index, { title, text, group, source }] of plan.cards.entries()) {
+    const part = sources.get(source)
+    if (part?.kind === "listItem" || part?.label) {
+      if (usedItems.has(part.id)) continue
+      usedItems.add(part.id)
+      const original = sourceContent(part)
+      add(`card-${index}`, original.title, original.text, group, part)
+    } else add(`card-${index}`, title, text, group, part)
   }
+  for (const part of parts) {
+    if ((part.kind !== "listItem" && !part.label) || usedItems.has(part.id)) continue
+    const { title, text } = sourceContent(part)
+    add(`item-${part.id}`, title, text, -1, part)
+  }
+  const sourceOrder = new Map(parts.map(({ block, quote }, index) => [`${block}:${quote}`, index]))
+  for (const frame of children.values()) {
+    if (frame.every((card) => card.note?.block !== undefined)) {
+      frame.sort(
+        (a, b) => (sourceOrder.get(`${a.note?.block}:${a.note?.quote}`) ?? 0) - (sourceOrder.get(`${b.note?.block}:${b.note?.quote}`) ?? 0),
+      )
+    }
+  }
+  const ids = new Set(data.nodes.map((node) => node.id))
   const seen = new Set<string>()
-  for (const edge of plan.edges) {
-    if (!plan.cards[edge.from] || !plan.cards[edge.to] || edge.from === edge.to) continue
-    const id = `edge-${edge.from}-${edge.to}`
-    if (seen.has(id)) continue
+  for (const { from, to } of plan.edges) {
+    const id = `edge-${from}-${to}`
+    const fromNode = `card-${from}`
+    const toNode = `card-${to}`
+    if (from === to || seen.has(id) || !ids.has(fromNode) || !ids.has(toNode)) continue
     seen.add(id)
-    data.edges.push({ id, fromNode: `card-${edge.from}`, toNode: `card-${edge.to}`, label: edge.label, toEnd: "arrow" })
+    data.edges.push({ id, fromNode, toNode, toEnd: "arrow" })
   }
-  const connected = new Set<string>()
-  for (let index = 0; index < plan.cards.length; index++) {
-    const id = `card-${index}`
-    if (connected.has(id)) continue
-    if (index > 0) {
-      const parent = plan.layout === "flow" ? index - 1 : 0
-      data.edges.push({ id: `outline-${index}`, fromNode: `card-${parent}`, toNode: id, toEnd: "none" })
-    }
-    connected.add(id)
-    for (let size = 0; size < connected.size;) {
-      size = connected.size
-      for (const { fromNode, toNode } of data.edges) {
-        if (connected.has(fromNode) || connected.has(toNode)) {
-          connected.add(fromNode)
-          connected.add(toNode)
-        }
-      }
-    }
-  }
+  const header = titleCard(title, ref)
+  await measureBoardText(showTitle ? [...data.nodes, header] : data.nodes)
 
-  const placed = await placeNodes(data, new Set(data.nodes.map((node) => node.id)), children, plan.layout === "flow" ? "LR" : "TB")
-  const bounds = boardBounds(placed.nodes)!
-  const header = tipCard("source", `# ${title.replace(/\s+/g, " ").slice(0, 170)}`, ref, 420)
-  placed.nodes.push({ ...header, x: bounds.x, y: bounds.y - header.height - 90 })
+  const memberships = new Map([...children].flatMap(([frame, cards]) => cards.map(({ id }) => [id, frame])))
+  if (
+    showTitle &&
+    plan.layout === "groups" &&
+    children.size > 0 &&
+    memberships.size === data.nodes.length &&
+    data.edges.every(({ fromNode, toNode }) => memberships.get(fromNode) === memberships.get(toNode))
+  ) {
+    const sections = groups.flatMap((label, index) => {
+      const cards = children.get(`frame-${index}`)
+      return cards ? [{ label, cards }] : []
+    })
+    const placed = placeBoardSections(header, sections, { nodes: [], edges: [] })
+    return { ...placed, edges: [...placed.edges, ...data.edges] }
+  }
+  const frames: BoardNode[] = groups.flatMap((label, index) => {
+    const id = `frame-${index}`
+    return children.has(id)
+      ? [{ id, type: "group", label, color: BOARD_COLORS[index % BOARD_COLORS.length], x: 0, y: 0, width: 0, height: 0 }]
+      : []
+  })
+  data.nodes.unshift(...frames)
+  const members = new Map([...children].map(([frame, cards]) => [frame, cards.map(({ id }) => id)]))
+  const placed = await placeNodes(data, new Set(data.nodes.map((node) => node.id)), members, plan.layout === "flow" ? "LR" : "TB")
+  const bounds = boardBounds(placed.nodes)
+  if (showTitle && bounds) {
+    placed.nodes.push({ ...header, x: bounds.x, y: bounds.y - header.height - 90 })
+  }
   return placed
 }

@@ -10,6 +10,8 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import sharp from "sharp"
 import { afterEach, beforeEach, expect, it } from "vitest"
 import { DavAdapter } from "@/storage/davAdapter"
+import { projectDocx, projectPdf } from "@/test/projectDocuments"
+import { PROJECTS_DIR, SUBFOLDERS_DIR } from "@/vault/format"
 import { createHttpMcpServer, createTokenVerifier, httpConfig, type HttpConfig } from "../mcp/http"
 import { deviceKey, startServer } from "./typos-server.mjs"
 
@@ -116,7 +118,7 @@ it("проверяет подпись, срок, issuer, audience, владел�
     expect(response.status).toBe(401)
   }
   await connect()
-  expect((await client!.listTools()).tools).toHaveLength(15)
+  expect((await client!.listTools()).tools).toHaveLength(16)
 })
 
 it("создаёт, читает, меняет и удаляет конспект через HTTP и настоящий сервер хранения", async () => {
@@ -131,6 +133,45 @@ it("создаёт, читает, меняет и удаляет конспек�
   await c.callTool({ name: "trash", arguments: { kind: "note", id: created.id } })
   expect(data(await c.callTool({ name: "search", arguments: { query: "Вторая" } }))).toHaveLength(0)
 })
+
+it("находит DOCX и PDF в ветке подпапок и читает их через HTTP MCP по id", async () => {
+  const c = await connect()
+  const nested = `Менеджмент/${SUBFOLDERS_DIR}/Материалы/${SUBFOLDERS_DIR}/Семинар/${PROJECTS_DIR}`
+  await adapter.writeBlob(`${nested}/Семинар.docx`, new Blob([new Uint8Array(await projectDocx())]))
+  await adapter.writeBlob(`${nested}/Презентация.pdf`, new Blob([new Uint8Array(projectPdf())]))
+  await adapter.writeBlob(`Другой/${SUBFOLDERS_DIR}/Семинар/${PROJECTS_DIR}/Семинар.docx`, new Blob([new Uint8Array(await projectDocx())]))
+
+  const folders = data(await c.callTool({ name: "list_subjects", arguments: {} }))
+  expect(folders).toEqual(expect.arrayContaining([expect.objectContaining({ folderPath: "Менеджмент/Материалы/Семинар", tools: 2 })]))
+  const direct = data(await c.callTool({ name: "get_subject", arguments: { subject: "Менеджмент" } }))
+  expect(direct.tools).toHaveLength(0)
+  const branch = data(await c.callTool({ name: "get_subject", arguments: { subject: "Менеджмент", recursive: true } }))
+  expect(branch.tools).toHaveLength(2)
+  const folder = data(await c.callTool({ name: "get_subject", arguments: { subject: "менеджмент / материалы / семинар" } }))
+  expect(folder.tools).toEqual(branch.tools)
+  expect((await c.callTool({ name: "get_subject", arguments: { subject: "Семинар" } })).isError).toBe(true)
+  const [hit] = data(await c.callTool({ name: "search", arguments: { query: "семинар.docx", subject: "Менеджмент" } }))
+  expect(hit).toMatchObject({ kind: "project", folderPath: "Менеджмент/Материалы/Семинар" })
+  expect(data(await c.callTool({ name: "read_project", arguments: { id: hit.id } }))).toMatchObject({
+    kind: "docx",
+    text: "Конспект & документы\nТема\tПример",
+  })
+  const docxPart = data(await c.callTool({ name: "read_project", arguments: { id: hit.id, maxChars: 8 } }))
+  expect(docxPart).toMatchObject({ text: "Конспект", next: { offset: 8 } })
+  expect(data(await c.callTool({ name: "read_project", arguments: { id: hit.id, ...docxPart.next } }))).toMatchObject({
+    text: " & документы\nТема\tПример",
+  })
+
+  const pdf = branch.tools.find((tool: { kind: string }) => tool.kind === "pdf")
+  const first = data(await c.callTool({ name: "read_project", arguments: { id: pdf.id, pageCount: 1 } }))
+  expect(first).toMatchObject({ kind: "pdf", pageCount: 2, pages: [{ page: 1, text: "Project first page" }], next: { startPage: 2 } })
+  expect(data(await c.callTool({ name: "read_project", arguments: { id: pdf.id, ...first.next } }))).toMatchObject({
+    pages: [{ page: 2, text: "Project second page" }],
+  })
+  const pdfPart = data(await c.callTool({ name: "read_project", arguments: { id: pdf.id, startPage: 2, maxChars: 7 } }))
+  expect(pdfPart).toMatchObject({ pages: [{ page: 2, text: "Project" }], next: { startPage: 2, offset: 7 } })
+  expect((await c.callTool({ name: "read_project", arguments: { id: "../private.pdf" } })).isError).toBe(true)
+}, 20_000)
 
 it("публикует доски, создаёт и правит их через HTTP и сервер хранения", async () => {
   const c = await connect()

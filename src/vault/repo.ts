@@ -38,7 +38,7 @@ const COLORS: SubjectColor[] = SUBJECT_COLOR_IDS
 const ICONS: SubjectIcon[] = SUBJECT_ICON_IDS
 const TOOL_ICONS: ToolIcon[] = ["grid", "chart", "ruler", "binary", "calculator", "function", "timer", "table"]
 
-export async function loadVault(a: VaultAdapter): Promise<VaultData> {
+export async function loadVault(a: VaultAdapter, { includeProjectSizes = true } = {}): Promise<VaultData> {
   const data: VaultData = { subjects: [], notes: [], pins: [], tools: [], boards: [] }
   for await (const { dir, index } of subjectDirs(a)) data.subjects.push(await readSubject(a, dir, index))
   data.subjects = uniqueIds(data.subjects, (s) => s.dir)
@@ -74,8 +74,8 @@ export async function loadVault(a: VaultAdapter): Promise<VaultData> {
         })
       }),
 
-      readProjects(a, joinPath(subject.dir, PROJECTS_DIR), subject.id, data.tools),
-      readProjects(a, joinPath(subject.dir, TOOLS_DIR), subject.id, data.tools),
+      readProjects(a, joinPath(subject.dir, PROJECTS_DIR), subject.id, data.tools, includeProjectSizes),
+      readProjects(a, joinPath(subject.dir, TOOLS_DIR), subject.id, data.tools, includeProjectSizes),
       readFiles(a, joinPath(subject.dir, BOARDS_DIR), BOARD_EXT, async (path, text) => {
         const { id, data: board } = parseBoard(text)
         data.boards.push({ id: id || pathId(path), subjectId: subject.id, path, name: fileTitle(basename(path)), data: board })
@@ -159,7 +159,7 @@ export async function saveNoteMap(a: VaultAdapter, note: Pick<Note, "id" | "path
   await a.writeText(path, serializeNoteMap(map))
 }
 
-async function readProjects(a: VaultAdapter, dir: string, subjectId: string, out: Tool[]) {
+async function readProjects(a: VaultAdapter, dir: string, subjectId: string, out: Tool[], includeSizes: boolean) {
   const entries = (await a.list(dir)).filter((e) => e.kind === "file" && !e.name.startsWith(".") && !e.name.endsWith(".tmp"))
   await Promise.all(
     entries.map(async (e) => {
@@ -183,8 +183,8 @@ async function readProjects(a: VaultAdapter, dir: string, subjectId: string, out
         })
         return
       }
-      const blob = await a.readBlob(path)
-      out.push({ id: pathId(path), subjectId, path, name: fileTitle(e.name), kind, ext, icon: "calculator", html: "", size: blob?.size })
+      const size = includeSizes ? (await a.readBlob(path))?.size : undefined
+      out.push({ id: pathId(path), subjectId, path, name: fileTitle(e.name), kind, ext, icon: "calculator", html: "", size })
     }),
   )
 }
@@ -337,6 +337,111 @@ export const trashNote = (a: VaultAdapter, note: Note) => trashEntry(a, note.pat
 const splitExt = (name: string) => {
   const m = name.match(/^(.*?)(\.[a-z0-9]+)?$/i)!
   return { base: m[1], ext: m[2] ?? "" }
+}
+
+const localLink = /(!?\[[^\]\n]*\]\([ \t]*|^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]+>|[^)\s]+)/gm
+
+/** Переносит файлы ветки вместе с картами и локальными вложениями, сохраняя идентификаторы. */
+export async function moveNotes(a: VaultAdapter, notes: Note[], target: Subject): Promise<Note[]> {
+  const targetDir = joinPath(target.dir, NOTES_DIR)
+  const movingIds = new Set(notes.map((n) => n.id))
+  const assets = new Map<string, string>()
+  const rollback: (() => Promise<void>)[] = []
+  const removed: { path: string; text: string }[] = []
+  const sources: { path: string; text: string }[] = []
+  const moved: Note[] = []
+
+  const writeText = async (path: string, text: string) => {
+    rollback.push(() => a.remove(path))
+    await a.writeText(path, text)
+  }
+
+  try {
+    for (const note of notes) {
+      const text = await a.readText(note.path)
+      if (text === null) throw new Error(translate("Конспект не найден"))
+      sources.push({ path: note.path, text })
+      const current = noteFromFile(note.subjectId, note.path, text)
+      const meta = { ...current.meta }
+      if (meta.parentNoteId && !movingIds.has(meta.parentNoteId)) {
+        delete meta.parentNoteId
+        delete meta.subnoteOrder
+      }
+      const sourceDir = dirname(note.path)
+      const replacements = new Map<string, string>()
+      for (const [, prefix, link] of current.body.matchAll(localLink)) {
+        const relative = link.startsWith("<") ? link.slice(1, -1) : link
+        if (!relative.startsWith("assets/") && !prefix.startsWith("![")) continue
+        if (/[\\:#?]/.test(relative) || relative.split("/").some((part) => !part || part.startsWith("."))) continue
+        const source = joinPath(sourceDir, relative)
+        let destination = assets.get(source)
+        if (!destination) {
+          const blob = await a.readBlob(source)
+          if (!blob) continue
+          destination = joinPath(targetDir, relative)
+          const name = basename(destination)
+          const entry = (await a.list(dirname(destination))).find((item) => item.name === name)
+          const existing = entry?.kind === "file" ? await a.readBlob(destination) : null
+          const same = existing && existing.size === blob.size && (await blobsEqual(existing, blob))
+          if (!same) {
+            if (await a.exists(destination)) {
+              const { ext } = splitExt(basename(destination))
+              destination = await uniquePath(a, dirname(destination), genId(), ext)
+            }
+            const path = destination
+            rollback.push(() => a.remove(path))
+            await a.writeBlob(path, blob)
+          }
+          assets.set(source, destination)
+        }
+        const next = destination.slice(targetDir.length + 1)
+        if (next !== relative) replacements.set(link, link.startsWith("<") || /\s/.test(next) ? `<${next}>` : next)
+      }
+      const body = current.body.replace(localLink, (match, prefix: string, link: string) =>
+        replacements.has(link) ? prefix + replacements.get(link) : match,
+      )
+      const { base, ext } = splitExt(basename(note.path))
+      const path = await uniquePath(a, targetDir, base, ext)
+      const next: Note = {
+        ...current,
+        id: note.id,
+        path,
+        subjectId: target.id,
+        meta,
+        body,
+        excerpt: extractExcerpt(body),
+        mapText: note.mapText,
+      }
+      const mapPath = noteMapPath(note)
+      const map = await a.readText(mapPath)
+      if (map !== null) {
+        const destination = noteMapPath(next)
+        if (await a.exists(destination)) throw new Error(translate("Уже существует: {0}", destination))
+        await writeText(destination, map)
+        sources.push({ path: mapPath, text: map })
+      }
+      await writeText(path, noteFile(next))
+      moved.push(next)
+    }
+    for (const source of sources) {
+      removed.push(source)
+      await a.remove(source.path)
+    }
+  } catch (error) {
+    // При сбое восстановления оставляем подготовленные копии, чтобы не потерять конспекты.
+    const restored = await Promise.allSettled(removed.map(({ path, text }) => a.writeText(path, text)))
+    if (restored.every((result) => result.status === "fulfilled")) {
+      for (const undo of rollback.reverse()) await undo().catch(() => {})
+    }
+    throw error
+  }
+  return moved
+}
+
+async function blobsEqual(left: Blob, right: Blob) {
+  const [first, second] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()])
+  const bytes = new Uint8Array(second)
+  return new Uint8Array(first).every((value, index) => value === bytes[index])
 }
 
 export async function restoreFromTrash(a: VaultAdapter, trashPath: string, originalPath: string) {

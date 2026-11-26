@@ -97,6 +97,7 @@ export function CommandPalette() {
 
   const subjectById = useMemo(() => new Map(data.subjects.map((s) => [s.id, s])), [data.subjects])
   const currentSubject = pathname.match(/^\/s\/([^/]+)/)?.[1]
+  const isFolder = Boolean(currentSubject && subjectById.get(currentSubject)?.parentId)
   const run = (fn: () => void) => {
     setOpen(false)
     fn()
@@ -112,7 +113,7 @@ export function CommandPalette() {
       run: () => void createNote(currentSubject),
     },
     { id: "new-subject", label: translate("Новый предмет"), keywords: translate("создать папку"), icon: FolderPlus, run: openNewSubject },
-    ...(currentSubject
+    ...(currentSubject && !isFolder
       ? [
           {
             id: "new-board",
@@ -130,14 +131,18 @@ export function CommandPalette() {
           },
         ]
       : []),
-    {
-      id: "pins",
-      label: translate("Открыть закреп"),
-      keywords: translate("панель текст ссылки"),
-      icon: Pin,
-      shortcut: "Ctrl J",
-      run: () => ui().setPinsOpen(true),
-    },
+    ...(!isFolder
+      ? [
+          {
+            id: "pins",
+            label: translate("Открыть закреп"),
+            keywords: translate("панель текст ссылки"),
+            icon: Pin,
+            shortcut: "Ctrl J",
+            run: () => ui().setPinsOpen(true),
+          },
+        ]
+      : []),
     {
       id: "focus",
       label: translate("Режим фокуса"),

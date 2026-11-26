@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { noteBranches, noteHref, resolveNoteLink } from "@/features/notes/subnotes"
 import { buildDocs, createIndex } from "@/features/search/searchIndex"
 import { folderHref, resolveFolderLink } from "@/features/subjects/folderLinks"
@@ -7,6 +7,57 @@ import { sampleVault } from "@/test/sampleVault"
 import * as repo from "./repo"
 
 describe("vault repo", () => {
+  it("переносит ветку в подпапку и обратно, сохраняя карту, вложения и идентификаторы", async () => {
+    const a = createMemoryAdapter()
+    const subject = await repo.createSubject(a, { name: "Лекции", color: "blue", icon: "book" }, 0)
+    const folder = await repo.createSubject(a, { name: "Семинары", color: "blue", icon: "book" }, 0, subject)
+    const note = await repo.createNote(a, subject, "# План\n\n![График](assets/chart.png)", "другой-родитель")
+    const child = await repo.createNote(a, subject, "# Детали", note.id)
+    const existing = await repo.createNote(a, folder, "# План")
+    const sourceImage = "Лекции/Конспекты/assets/chart.png"
+    const targetImage = `${folder.dir}/Конспекты/assets/chart.png`
+    await a.writeText(sourceImage, "исходный график")
+    await a.writeText(targetImage, "другой график")
+    await a.writeText(repo.noteMapPath(note), "{}\n")
+
+    const moved = await repo.moveNotes(a, [note, child], folder)
+    const [main, subnote] = moved
+    expect(main).toMatchObject({ id: note.id, subjectId: folder.id, meta: {} })
+    expect(main.path).not.toBe(existing.path)
+    expect(subnote.meta.parentNoteId).toBe(note.id)
+    expect(await a.exists(note.path)).toBe(false)
+    expect(await a.exists(repo.noteMapPath(note))).toBe(false)
+    expect(await a.readText(repo.noteMapPath(main))).toBe("{}\n")
+    const relative = main.body.match(/\((assets\/[^)]+)\)/)?.[1]
+    expect(relative).not.toBe("assets/chart.png")
+    expect(await a.readText(`${folder.dir}/Конспекты/${relative}`)).toBe("исходный график")
+    expect(await a.readText(targetImage)).toBe("другой график")
+    expect(await a.readText(sourceImage)).toBe("исходный график")
+
+    const [returned] = await repo.moveNotes(a, moved, subject)
+    const { notes } = await repo.loadVault(a)
+    expect(returned).toMatchObject({ id: note.id, subjectId: subject.id })
+    expect(notes.find((n) => n.id === child.id)).toMatchObject({ subjectId: subject.id, meta: { parentNoteId: note.id } })
+    expect(await a.readText(repo.noteMapPath(returned))).toBe("{}\n")
+  })
+
+  it("восстанавливает исходные файлы, если перенос ветки прервался при удалении", async () => {
+    const a = createMemoryAdapter()
+    const subject = await repo.createSubject(a, { name: "Лекции", color: "blue", icon: "book" }, 0)
+    const folder = await repo.createSubject(a, { name: "Семинары", color: "blue", icon: "book" }, 0, subject)
+    const note = await repo.createNote(a, subject, "# План")
+    const child = await repo.createNote(a, subject, "# Детали", note.id)
+    const remove = a.remove.bind(a)
+    vi.spyOn(a, "remove").mockImplementation(async (path) => {
+      await remove(path)
+      if (path === child.path) throw new Error("Сбой хранилища")
+    })
+
+    await expect(repo.moveNotes(a, [note, child], folder)).rejects.toThrow("Сбой хранилища")
+    const { notes } = await repo.loadVault(a)
+    expect(notes.map((n) => n.path).sort()).toEqual([note.path, child.path].sort())
+  })
+
   it("субконспект хранится с родителем и остаётся доступным, пока родитель в корзине", async () => {
     const a = createMemoryAdapter()
     const subject = await repo.createSubject(a, { name: "Запас", color: "orange", icon: "book" }, 0)

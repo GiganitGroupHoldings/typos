@@ -328,7 +328,7 @@ describe("доски", () => {
     const r = await v.createBoard({ subject: "Физика", name: "Энергия", nodes: [{ id: "k", text: "Кинетическая $\\frac{mv^2$" }] })
     expect(r.warnings[0]).toMatch(/^Узел k: /)
     expect((await v.search({ query: "кинетическая" }))[0]).toMatchObject({ kind: "board", id: r.id })
-    expect((await v.getSubject("Физика")).boards).toEqual([{ id: r.id, name: "Энергия", nodes: 1, edges: 0 }])
+    expect((await v.getSubject("Физика")).boards).toMatchObject([{ id: r.id, name: "Энергия", nodes: 1, edges: 0, folderPath: "Физика" }])
     await v.trash({ kind: "board", id: r.id })
     expect((await v.listSubjects())[0].boards).toBe(0)
   })

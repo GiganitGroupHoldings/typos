@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { translate } from "@/app/i18n"
+import { loadAsciiAnimation, type AsciiAnimation } from "./animation"
 import type { AsciiSource } from "./backdropStore"
 import { parseAsciiArt, type AsciiArt } from "./format"
 import type { GifPlayback } from "./gif"
@@ -10,6 +11,7 @@ export type BackdropMedia =
   | { kind: "video"; video: HTMLVideoElement; aspect: number }
   | { kind: "gif"; gif: GifPlayback; aspect: number; onError: () => void }
   | { kind: "text"; art: AsciiArt; aspect: number }
+  | { kind: "animation"; animation: AsciiAnimation; aspect: number }
 
 interface Resource {
   source: AsciiSource
@@ -32,6 +34,18 @@ export function useBackdropMedia(source: AsciiSource | null) {
     let disposed = false
     const fail = (error: string) => {
       if (!disposed) setResource({ source, media: null, error })
+    }
+    if (source.kind === "animation") {
+      void loadAsciiAnimation(source.blob)
+        .then((animation) => {
+          if (disposed) return
+          const aspect = (animation.cols * animation.cellAspect) / animation.rows
+          setResource({ source, media: { kind: "animation", animation, aspect } })
+        })
+        .catch(() => fail(translate("Не удалось открыть ASCII-анимацию. Выбери JSON в формате TYPOS.")))
+      return () => {
+        disposed = true
+      }
     }
     if (source.kind === "gif") {
       const onError = () => fail(translate("Не удалось открыть GIF. Выбери другой файл."))

@@ -193,10 +193,10 @@ export function BoardCanvas({ board }: { board: Board }) {
   const pinch = useRef<{ d: number; mid: Pt; view: View } | null>(null)
   const boardId = board.id
 
-  const setView = (v: View) => {
+  const setView = useCallback((v: View) => {
     viewRef.current = v
     setViewState(v)
-  }
+  }, [])
   const setDrag = (d: Drag | null) => {
     dragRef.current = d
     setDragState(d)
@@ -269,18 +269,36 @@ export function BoardCanvas({ board }: { board: Board }) {
     }
   }, [boardId, flush])
 
-  const fit = useCallback((minZoom = MIN_ZOOM) => {
-    const el = root.current
-    if (!el) return
-    const b = boardBounds(dataRef.current.nodes)
-    const w = el.clientWidth
-    const h = el.clientHeight
-    if (!b) return setView({ x: w / 2, y: h / 2, zoom: 1 })
-    const zoom = clamp(Math.min((w - 120) / b.width, (h - 160) / b.height), minZoom, 1)
-    setView({ zoom, x: w / 2 - (b.x + b.width / 2) * zoom, y: h / 2 - (b.y + b.height / 2) * zoom })
-  }, [])
+  const fit = useCallback(
+    (minZoom = MIN_ZOOM) => {
+      const el = root.current
+      if (!el) return
+      const b = boardBounds(dataRef.current.nodes)
+      const w = el.clientWidth
+      const h = el.clientHeight
+      if (!b) return setView({ x: w / 2, y: h / 2, zoom: 1 })
+      const zoom = clamp(Math.min((w - 120) / b.width, (h - 160) / b.height), minZoom, 1)
+      setView({ zoom, x: w / 2 - (b.x + b.width / 2) * zoom, y: h / 2 - (b.y + b.height / 2) * zoom })
+    },
+    [setView],
+  )
 
-  useLayoutEffect(fit, [fit])
+  useLayoutEffect(() => {
+    const nodes = dataRef.current.nodes
+    const title = nodes.find((node) => node.id === "source" && node.note)
+    const el = root.current
+    const b = boardBounds(nodes)
+    if (!title || !el || !b) return fit()
+    const zoom = 0.85
+    if (b.width * zoom <= el.clientWidth - 120 && b.height * zoom <= el.clientHeight - 160) return fit()
+    // У сетки заголовок между рядами: начинаем с первой рамки, чтобы сразу был виден текст карточек.
+    const first = nodes.find((node) => node.type === "group" && node.id === "section-0") ?? title
+    setView({
+      zoom,
+      x: (first === title ? (el.clientWidth - title.width * zoom) / 2 : 36) - first.x * zoom,
+      y: 48 - first.y * zoom,
+    })
+  }, [fit, setView])
 
   const local = (e: { clientX: number; clientY: number }): Pt => {
     const r = root.current!.getBoundingClientRect()
@@ -296,12 +314,15 @@ export function BoardCanvas({ board }: { board: Board }) {
     return toWorld({ x: el.clientWidth / 2, y: el.clientHeight / 2 })
   }
 
-  const zoomAt = useCallback((p: Pt, factor: number) => {
-    const v = viewRef.current
-    const zoom = clamp(v.zoom * factor, MIN_ZOOM, MAX_ZOOM)
-    const k = zoom / v.zoom
-    setView({ zoom, x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k })
-  }, [])
+  const zoomAt = useCallback(
+    (p: Pt, factor: number) => {
+      const v = viewRef.current
+      const zoom = clamp(v.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+      const k = zoom / v.zoom
+      setView({ zoom, x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k })
+    },
+    [setView],
+  )
 
   const zoomBy = (factor: number | "reset") => {
     const el = root.current!
@@ -325,7 +346,7 @@ export function BoardCanvas({ board }: { board: Board }) {
     }
     el.addEventListener("wheel", onWheel, { passive: false })
     return () => el.removeEventListener("wheel", onWheel)
-  }, [zoomAt])
+  }, [setView, zoomAt])
 
   const node = (id: string) => dataRef.current.nodes.find((n) => n.id === id)
 
@@ -1518,6 +1539,7 @@ function FrameOverview({ node: n, morph }: { node: BoardNode; morph: boolean }) 
   useLanguage()
   const width = nodeAnchor(n, "right").x - nodeAnchor(n, "left").x
   const height = nodeAnchor(n, "bottom").y - nodeAnchor(n, "top").y
+  const wrapTitle = !n.shape || n.shape === "rectangle"
   return (
     <div
       data-frame-overview={n.id}
@@ -1533,10 +1555,14 @@ function FrameOverview({ node: n, morph }: { node: BoardNode; morph: boolean }) 
         />
       </svg>
       <span
-        className="relative truncate px-1 font-semibold text-white [text-shadow:0_1px_3px_#000]"
+        className={cn(
+          "relative overflow-hidden font-semibold text-white [text-shadow:0_1px_3px_#000]",
+          wrapTitle ? "text-center leading-tight [overflow-wrap:anywhere]" : "truncate px-1",
+        )}
         style={{
-          maxWidth: width * 0.75,
-          fontSize: `min(${Math.min(width, height) / 4}px, calc(14px * var(--inv)))`,
+          maxWidth: width * (wrapTitle ? 0.92 : 0.75),
+          maxHeight: height * 0.85,
+          fontSize: `min(${Math.min(width, height) / 4}px, calc(${wrapTitle ? 11 : 14}px * var(--inv)))`,
         }}
       >
         {n.label || translate("Рамка")}

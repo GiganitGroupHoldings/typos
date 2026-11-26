@@ -1,15 +1,16 @@
 import { useEffect, useRef } from "react"
 import { useParams } from "react-router"
-import { useCreateNote } from "@/vault/hooks"
+import { useCreateNote, useSubject } from "@/vault/hooks"
 import { useUi } from "./store"
 
 export function useHotkeys() {
   const createNote = useCreateNote()
   const { subjectId } = useParams()
-  const ctx = useRef({ createNote, subjectId })
+  const isFolder = Boolean(useSubject(subjectId)?.parentId)
+  const ctx = useRef({ createNote, subjectId, isFolder })
   useEffect(() => {
-    ctx.current = { createNote, subjectId }
-  }, [createNote, subjectId])
+    ctx.current = { createNote, subjectId, isFolder }
+  }, [createNote, subjectId, isFolder])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -27,7 +28,7 @@ export function useHotkeys() {
         ui.setPaletteOpen(!ui.paletteOpen)
       } else if (e.code === "KeyJ") {
         e.preventDefault()
-        ui.togglePins()
+        if (!ctx.current.isFolder) ui.togglePins()
       } else if (e.code === "Backslash") {
         e.preventDefault()
         ui.toggleFocus()

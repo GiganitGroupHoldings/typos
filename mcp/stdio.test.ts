@@ -46,6 +46,7 @@ it("сервер отвечает по stdio", { timeout: 30_000 }, async () => 
         "list_subjects",
         "read_board",
         "read_note",
+        "read_project",
         "search",
         "trash",
         "update_board",

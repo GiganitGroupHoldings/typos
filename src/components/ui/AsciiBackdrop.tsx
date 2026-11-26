@@ -12,6 +12,7 @@ function BackdropItem({ item }: { item: AsciiBackground }) {
         media={resource?.media ?? null}
         rect={null}
         local
+        cover={item.fullscreen}
         detail={item.detail}
         contrast={item.contrastEnabled ? item.contrast : DEFAULT_CONTRAST}
         removeBackground={item.removeBackground}
@@ -22,11 +23,15 @@ function BackdropItem({ item }: { item: AsciiBackground }) {
 
 export default function AsciiBackdrop() {
   const items = useAsciiBackdrop((s) => s.items)
+  const fullscreen = items.findLast((item) => item.fullscreen)
   return (
     <div className="absolute inset-0">
-      {items.map((item) => (
-        <BackdropItem key={item.id} item={item} />
-      ))}
+      {fullscreen && <BackdropItem key={fullscreen.id} item={fullscreen} />}
+      {items
+        .filter((item) => !item.fullscreen)
+        .map((item) => (
+          <BackdropItem key={item.id} item={item} />
+        ))}
     </div>
   )
 }

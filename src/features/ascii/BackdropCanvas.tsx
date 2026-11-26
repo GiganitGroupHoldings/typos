@@ -10,6 +10,7 @@ interface Props {
   media: NonNullable<ReturnType<typeof useBackdropMedia>>["media"]
   rect: AsciiRect | null
   local?: boolean
+  cover?: boolean
   detail: number
   contrast: number
   preview?: boolean
@@ -23,6 +24,7 @@ export function BackdropCanvas({
   detail,
   contrast,
   local = false,
+  cover = false,
   preview = false,
   removeBackground = false,
   className,
@@ -39,18 +41,18 @@ export function BackdropCanvas({
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !media) return
-    const mount = { local, preview, removeBackground }
-    const active = (media.kind === "text" ? null : mountAsciiWebgl(canvas, media, mount)) ?? mountAsciiCanvas2d(canvas, media, mount)
+    const mount = { local, preview, removeBackground, cover }
+    const active = mountAsciiWebgl(canvas, media, mount) ?? mountAsciiCanvas2d(canvas, media, mount)
     renderer.current = active
     active.update(latest.current)
     return () => {
       renderer.current = null
       active.destroy()
     }
-  }, [media, local, preview, removeBackground])
+  }, [media, local, preview, removeBackground, cover])
 
   // Смена типа источника меняет контекст canvas: 2D и WebGL на одном элементе не живут.
-  const kind = !media ? "none" : media.kind === "text" ? "2d" : "gl"
+  const kind = !media ? "none" : media.kind === "text" ? "2d" : media.kind === "animation" ? "animation" : "gl"
   return (
     <canvas
       key={kind}

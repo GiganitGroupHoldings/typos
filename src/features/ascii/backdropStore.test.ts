@@ -2,7 +2,8 @@ import "fake-indexeddb/auto"
 import { Blob } from "node:buffer"
 import { get, setMany } from "idb-keyval"
 import { expect, it, vi } from "vitest"
-import { useAsciiBackdrop } from "./backdropStore"
+import { FULL_BACKDROP_RECT } from "./backdropLayout"
+import { readBackground, useAsciiBackdrop } from "./backdropStore"
 
 it("восстанавливает прежнее фото, добавляет и удаляет элементы по одному", async () => {
   vi.stubGlobal("Blob", Blob)
@@ -24,6 +25,18 @@ it("восстанавливает прежнее фото, добавляет �
     await store().save(item)
     expect(await get("typos-ascii-background")).toEqual([photo, item])
     expect(await get("typos-ascii-photo")).toBeNull()
+
+    const fullscreen = readBackground({
+      ...item,
+      id: "fullscreen",
+      source: { kind: "animation", blob: new Blob(["анимация"]) },
+      fullscreen: true,
+    })
+    expect(fullscreen).toMatchObject({ fullscreen: true, rect: FULL_BACKDROP_RECT })
+    if (!fullscreen) throw new Error("Полноэкранный слой не распознан")
+    await store().save(fullscreen)
+    expect(store().items).toEqual([photo, item, fullscreen])
+    await store().remove(fullscreen.id)
 
     await store().remove(photo.id)
     expect(store().items).toEqual([item])

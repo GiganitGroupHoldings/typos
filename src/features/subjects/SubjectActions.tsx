@@ -21,13 +21,19 @@ export function SubjectActions({ subject }: { subject: Subject }) {
   const remove = async () => {
     const undo = await useVault.getState().trashSubject(subject.id)
     navigate(subject.parentId ? `/s/${subject.parentId}` : "/")
-    toastUndo(translate("Предмет «{0}» в корзине", subject.name), undo, () => navigate(`/s/${subject.id}`))
+    toastUndo(translate(subject.parentId ? "Папка «{0}» в корзине" : "Предмет «{0}» в корзине", subject.name), undo, () =>
+      navigate(`/s/${subject.id}`),
+    )
   }
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={translate("Действия с предметом «{0}»", subject.name)}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={translate(subject.parentId ? "Действия с папкой «{0}»" : "Действия с предметом «{0}»", subject.name)}
+        >
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
@@ -35,15 +41,17 @@ export function SubjectActions({ subject }: { subject: Subject }) {
         <DropdownMenuItem onSelect={() => openNewSubfolder(subject.id)}>
           <FolderPlus /> {translate("Новая подпапка")}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => navigate(`/s/${subject.id}/review`)}>
-          <GraduationCap /> {translate("Повторение закрепа")}
-        </DropdownMenuItem>
+        {!subject.parentId && (
+          <DropdownMenuItem onSelect={() => navigate(`/s/${subject.id}/review`)}>
+            <GraduationCap /> {translate("Повторение закрепа")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => openEditSubject(subject.id)}>
-          <Pencil /> {translate("Изменить")}
+          <Pencil /> {translate(subject.parentId ? "Переименовать папку" : "Изменить")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={remove}>
-          <Trash2 /> {translate("Удалить предмет")}
+          <Trash2 /> {translate(subject.parentId ? "Удалить папку" : "Удалить предмет")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Link, useLocation, useParams, useSearchParams } from "react-router"
 import { translate, useLanguage } from "@/app/i18n"
 import { SidebarMenu, SidebarMenuButton } from "@/components/ui/Sidebar"
+import { useNoteDrop } from "@/features/notes/noteDrag"
 import { dur, easeOut, spring } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { Subject, SubjectTab } from "@/types"
@@ -57,6 +58,9 @@ function SubjectNode({
   const open = override?.open || (activeFolders.has(subject.id) && override?.subjectId !== subjectId)
   const setOpen = (value: boolean) => setOverride({ subjectId, open: value })
   const children = childrenByParent.get(subject.id) ?? []
+  const drop = useNoteDrop(subject)
+  const visibleSections = subject.parentId ? [] : sections
+  const canExpand = visibleSections.length > 0 || children.length > 0
   const counts: Record<SubjectTab, number> = {
     notes: useNotesOf(subject.id).length,
     pins: usePinsOf(subject.id).length,
@@ -68,27 +72,35 @@ function SubjectNode({
   return (
     <motion.li layout="position" transition={spring} className="relative list-none">
       <div className="group/row flex items-center">
-        <SidebarMenuButton asChild isActive={active && pathname === `/s/${subject.id}`} className="pr-12">
-          <Link to={`/s/${subject.id}`} title={subject.name} onClick={() => setOpen(true)}>
-            <SubjectBadge subject={subject} size="sm" />
+        <SidebarMenuButton asChild isActive={active && pathname === `/s/${subject.id}`} className={cn(canExpand && "pr-12")}>
+          <Link
+            {...drop}
+            to={`/s/${subject.id}`}
+            title={subject.name}
+            onClick={() => setOpen(true)}
+            className="data-note-drop:bg-sidebar-accent data-note-drop:ring-2 data-note-drop:ring-sidebar-ring data-note-drop:ring-inset"
+          >
+            {!subject.parentId && <SubjectBadge subject={subject} size="sm" />}
             <span className="font-medium">{subject.name}</span>
           </Link>
         </SidebarMenuButton>
-        <button
-          type="button"
-          aria-label={open ? translate("Свернуть «{0}»", subject.name) : translate("Развернуть «{0}»", subject.name)}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="absolute top-0 right-0 flex size-11 items-center justify-center rounded-lg text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
-        >
-          <motion.span animate={{ rotate: open ? 90 : 0 }} transition={spring} className="flex">
-            <ChevronRight className="size-5" />
-          </motion.span>
-        </button>
+        {canExpand && (
+          <button
+            type="button"
+            aria-label={open ? translate("Свернуть «{0}»", subject.name) : translate("Развернуть «{0}»", subject.name)}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="absolute top-0 right-0 flex size-11 items-center justify-center rounded-lg text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+          >
+            <motion.span animate={{ rotate: open ? 90 : 0 }} transition={spring} className="flex">
+              <ChevronRight className="size-5" />
+            </motion.span>
+          </button>
+        )}
       </div>
 
       <AnimatePresence initial={false}>
-        {open && (
+        {open && canExpand && (
           <motion.ul
             key="children"
             initial={{ opacity: 0, y: -4 }}
@@ -96,12 +108,12 @@ function SubjectNode({
             exit={{ opacity: 0, transition: { duration: dur.base * 0.65 } }}
             className="relative"
           >
-            {sections.map((s, i) => {
+            {visibleSections.map((s, i) => {
               const isCurrent = active && currentTab === s.tab && !pathname.endsWith(subject.id)
               const Icon = s.icon
               return (
                 <li key={s.tab} className="relative" style={{ height: ROW }}>
-                  <TraceLine index={i} last={i === sections.length - 1 && children.length === 0} />
+                  <TraceLine index={i} last={i === visibleSections.length - 1 && children.length === 0} />
                   <Link
                     to={`/s/${subject.id}?tab=${s.tab}`}
                     data-active={isCurrent || undefined}
@@ -120,7 +132,7 @@ function SubjectNode({
             })}
             {children.map((child, index) => (
               <li key={child.id} className="relative pl-8">
-                <TraceLine index={sections.length + index} last={index === children.length - 1} />
+                <TraceLine index={visibleSections.length + index} last={index === children.length - 1} />
                 {index < children.length - 1 && (
                   <span aria-hidden className="absolute top-11 bottom-0 left-[19px] w-px bg-sidebar-foreground/35" />
                 )}

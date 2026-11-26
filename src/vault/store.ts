@@ -3,6 +3,7 @@ import { create } from "zustand"
 import { translate } from "@/app/i18n"
 import { emptyMap, mapText, type NoteMap } from "@/editor/map/types"
 import { mergeBoards, parseBoard, serializeBoard, type BoardData } from "@/features/boards/model"
+import { noteBranches } from "@/features/notes/subnotes"
 import { errorText } from "@/lib/errors"
 import { imagesByName, isMarkdownFile } from "@/lib/files"
 import { createBrowserAdapter } from "@/storage/browserAdapter"
@@ -53,6 +54,7 @@ interface VaultState extends repo.VaultData {
 
   noteBase: (id: string) => string | undefined
   renameNote: (id: string, title: string) => Promise<void>
+  moveNote: (id: string, targetId: string) => Promise<Note | undefined>
   trashNote: (id: string) => Promise<Undo>
 
   loadNoteMap: (noteId: string) => Promise<NoteMap>
@@ -321,15 +323,17 @@ export const useVault = create<VaultState>()((set, get) => {
       }
     },
 
-    async createNote(subjectId, body, parentNoteId) {
-      const subject = get().subjects.find((s) => s.id === subjectId)
-      if (!subject) throw new Error(translate("Предмет не найден"))
-      if (parentNoteId && !get().notes.some((n) => n.id === parentNoteId && n.subjectId === subjectId)) {
-        throw new Error(translate("Конспект не найден"))
-      }
-      const note = await repo.createNote(need(), subject, body, parentNoteId)
-      set((s) => ({ notes: [note, ...s.notes] }))
-      return note
+    createNote(subjectId, body, parentNoteId) {
+      return enqueue("note-tree", async () => {
+        const subject = get().subjects.find((s) => s.id === subjectId)
+        if (!subject) throw new Error(translate("Предмет не найден"))
+        if (parentNoteId && !get().notes.some((n) => n.id === parentNoteId && n.subjectId === subjectId)) {
+          throw new Error(translate("Конспект не найден"))
+        }
+        const note = await repo.createNote(need(), subject, body, parentNoteId)
+        set((s) => ({ notes: [note, ...s.notes] }))
+        return note
+      })
     },
 
     async importNotes(subjectId, files) {
@@ -390,7 +394,7 @@ export const useVault = create<VaultState>()((set, get) => {
     },
 
     saveNoteMap(noteId, map) {
-      return enqueue(`map:${noteId}`, async () => {
+      return enqueue(noteId, async () => {
         const note = get().notes.find((n) => n.id === noteId)
         if (!note) return
         await repo.saveNoteMap(need(), note, map)
@@ -404,6 +408,32 @@ export const useVault = create<VaultState>()((set, get) => {
         const note = get().notes.find((n) => n.id === id)
         if (!note) throw new Error(translate("Конспект не найден"))
         replaceNote(await repo.renameNote(need(), note, title))
+      })
+    },
+
+    moveNote(id, targetId) {
+      return enqueue("note-tree", async () => {
+        const { notes, subjects } = get()
+        const note = notes.find((n) => n.id === id)
+        const target = subjects.find((s) => s.id === targetId)
+        if (!note) throw new Error(translate("Конспект не найден"))
+        if (!target) throw new Error(translate("Предмет не найден"))
+        if (note.subjectId === targetId) return
+
+        const { parents } = noteBranches(notes.filter((n) => n.subjectId === note.subjectId))
+        const ids = [id]
+        for (const parent of ids) for (const child of parents.get(parent) ?? []) ids.push(child.id)
+        const move = async () => {
+          const current = new Map(get().notes.map((n) => [n.id, n]))
+          const branch = ids.map((noteId) => current.get(noteId)).filter((n): n is Note => n !== undefined)
+          if (branch[0]?.id !== id) throw new Error(translate("Конспект не найден"))
+          const moved = await repo.moveNotes(need(), branch, target)
+          const byId = new Map(moved.map((n) => [n.id, n]))
+          set((s) => ({ notes: s.notes.map((n) => byId.get(n.id) ?? n) }))
+          return moved[0]
+        }
+        const lock = (index: number): Promise<Note> => (index === ids.length ? move() : enqueue(ids[index], () => lock(index + 1)))
+        return lock(0)
       })
     },
 
@@ -421,10 +451,12 @@ export const useVault = create<VaultState>()((set, get) => {
       })
     },
 
-    async saveImage(noteId, file) {
-      const note = get().notes.find((n) => n.id === noteId)
-      if (!note) throw new Error(translate("Конспект не найден"))
-      return repo.saveAsset(need(), dirname(note.path), file)
+    saveImage(noteId, file) {
+      return enqueue(noteId, async () => {
+        const note = get().notes.find((n) => n.id === noteId)
+        if (!note) throw new Error(translate("Конспект не найден"))
+        return repo.saveAsset(need(), dirname(note.path), file)
+      })
     },
 
     async createPin(subjectId, input) {

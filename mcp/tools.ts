@@ -7,9 +7,12 @@ import type { SubjectColor, SubjectIcon } from "@/types"
 import type { PinInput } from "@/vault/repo"
 import type { BoardEdit } from "./boards"
 import { LocalFiles } from "./localFiles"
+import type { ProjectReadOptions } from "./projectText"
 import { StudyVault } from "./vault"
 
 const INSTRUCTIONS = `Хранилище учебных конспектов пользователя (приложение TYPOS, как Apple Notes). Предмет = папка; в нём конспекты (Markdown), закреп (текст, необязательный LaTeX и полезные ссылки; quiz — участие в викторине), «Проекты» (HTML-тулзы, PDF, презентации, документы, картинки) и «Доски» (полотна как в Miro: стикеры, карточки, рамки и стрелки).
+
+Подпапку можно указать по id или пути из list_subjects (например, «Математика/Семинары»). get_subject с recursive: true показывает содержимое всей ветки. search в предмете включает его подпапки и ищет проекты по названию и имени файла. Для текста PDF и DOCX вызови read_project с id проекта.
 
 Формат конспекта — Markdown, который понимает редактор приложения:
 - первая строка — заголовок «# …» (по нему называется файл); дальше ## / ### для разделов;
@@ -48,7 +51,7 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
           IMAGES_LINE,
           "- картинки — ![подпись](https://…): сервер сам скачает их в assets/ (только из интернета, не из локальной сети). Для data: — сначала add_image. Файлы с компьютера MCP не читает: пользователь может разрешить папку флагом --files.",
         )
-  const server = new McpServer({ name: "studynotes", version: "1.0.0" }, { instructions })
+  const server = new McpServer({ name: "studynotes", version: "1.1.0" }, { instructions })
 
   const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] })
 
@@ -74,7 +77,7 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
     .optional()
     .describe(`Вместо текста: полный путь к файлу в разрешённых папках (${files.roots.join(", ")}) — для больших лекций и страниц`)
 
-  const subject = z.string().describe("Предмет: id или название папки («Математика»)")
+  const subject = z.string().describe("Предмет или подпапка: id, название или путь из list_subjects, например «Математика/Семинары»")
   const colors = z.enum(SUBJECT_COLOR_IDS as [SubjectColor, ...SubjectColor[]])
   const icons = z.enum(SUBJECT_ICON_IDS as [SubjectIcon, ...SubjectIcon[]])
   const read = { readOnlyHint: true, openWorldHint: false }
@@ -82,7 +85,11 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
 
   server.registerTool(
     "list_subjects",
-    { title: "Предметы", description: "Список предметов с количеством конспектов, карточек закрепа, тулз и досок.", annotations: read },
+    {
+      title: "Предметы",
+      description: "Предметы и подпапки с путями, id и количеством конспектов, закрепов, файлов проектов и досок.",
+      annotations: read,
+    },
     run(() => vault.listSubjects()),
   )
 
@@ -91,11 +98,11 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
     {
       title: "Содержимое предмета",
       description:
-        "Конспекты (id, заголовок, превью), карточки закрепа, тулзы и доски предмета. Используй id из ответа в read_note / update_note / read_board / update_board.",
-      inputSchema: { subject },
+        "Конспекты, карточки закрепа, файлы проектов, доски и подпапки. recursive: true включает всю ветку. Для чтения используй id в read_note, read_project или read_board.",
+      inputSchema: { subject, recursive: z.boolean().optional().describe("Включить содержимое всех вложенных подпапок") },
       annotations: read,
     },
-    run(({ subject }: { subject: string }) => vault.getSubject(subject)),
+    run(({ subject, recursive }: { subject: string; recursive?: boolean }) => vault.getSubject(subject, recursive)),
   )
 
   server.registerTool(
@@ -117,6 +124,24 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
     "read_note",
     { title: "Прочитать конспект", description: "Markdown конспекта целиком.", inputSchema: { id: z.string() }, annotations: read },
     run(({ id }: { id: string }) => vault.readNote(id)),
+  )
+
+  server.registerTool(
+    "read_project",
+    {
+      title: "Прочитать файл проекта",
+      description:
+        "Извлекает текст DOCX или текстовый слой PDF из «Проектов» по id, полученному через get_subject или search. Если в ответе есть next, передай его поля вместе с id для продолжения. Для сканов PDF требуется OCR.",
+      inputSchema: {
+        id: z.string().min(1).describe("Id файла из «Проектов»"),
+        startPage: z.number().int().min(1).optional().describe("Начальная страница PDF (по умолчанию 1)"),
+        pageCount: z.number().int().min(1).max(20).optional().describe("Сколько страниц PDF прочитать (по умолчанию 5)"),
+        offset: z.number().int().min(0).optional().describe("Смещение в тексте DOCX или на начальной странице PDF"),
+        maxChars: z.number().int().min(1).max(50_000).optional().describe("Предельное число символов текста (по умолчанию 16000)"),
+      },
+      annotations: read,
+    },
+    run(({ id, ...options }: { id: string } & ProjectReadOptions) => vault.readProject(id, options)),
   )
 
   server.registerTool(
@@ -335,7 +360,7 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
     "search",
     {
       title: "Поиск",
-      description: "Ищет по конспектам, закрепу и доскам (все слова запроса, без учёта регистра и ё/е).",
+      description: "Ищет по конспектам, закрепу, доскам и названиям файлов проектов. Поиск по предмету включает подпапки.",
       inputSchema: { query: z.string().min(1), subject: subject.optional(), limit: z.number().int().min(1).max(100).optional() },
       annotations: read,
     },

@@ -29,6 +29,11 @@ export async function importFiles(subjectId: string, files: File[], go: Go) {
     }
   }
 
+  if (useVault.getState().subjects.some((subject) => subject.id === subjectId && subject.parentId)) {
+    if (!md.length) toast.error(translate("Выбери файл конспекта в формате Markdown или TXT"))
+    return
+  }
+
   const rest = files.filter((f) => !isMarkdownFile(f) && !(md.length && isImageFile(f)))
   const added: Tool[] = []
   for (const f of rest) {

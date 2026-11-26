@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest"
+import type { BoardSourcePart } from "@/editor/boardSource"
 import { insideGroup, parseBoard, serializeBoard } from "@/features/boards/model"
 import { chat } from "./client"
-import { boardSourceChunks, generateNoteBoard, materializeNoteBoard } from "./noteBoard"
+import { generateNoteBoard, materializeNoteBoard } from "./noteBoard"
 
 vi.mock("./client", async (importOriginal) => ({ ...(await importOriginal<typeof import("./client")>()), chat: vi.fn() }))
 
@@ -31,7 +32,8 @@ it("строит редактируемую схему с рамкой, стре
   expect(saved.nodes.find((node) => node.id === "card-0")!.x).toBeLessThan(card.x)
   expect(card.note).toEqual({ ...ref, block: 2, quote: "Сначала черновик" })
   expect(saved.nodes.find((node) => node.id === "source")?.note).toEqual(ref)
-  expect(saved.edges[0]).toMatchObject({ fromNode: "card-0", toNode: "card-1", label: "затем" })
+  expect(saved.edges[0]).toMatchObject({ fromNode: "card-0", toNode: "card-1" })
+  expect(saved.edges[0].label).toBeUndefined()
 })
 
 it("сохраняет карточку с неверным источником без ссылки на случайный фрагмент", async () => {
@@ -49,10 +51,7 @@ it("принимает JSON в пояснении, строковые индек
   const answer = ["Вот схема:", "", "```json", JSON.stringify(input), "```"].join("\n")
   const board = await materializeNoteBoard(answer, "Тема", parts, ref)
   expect(board.nodes).toHaveLength(4)
-  expect(board.edges).toEqual([
-    expect.objectContaining({ fromNode: "card-1", toNode: "card-2", label: "затем" }),
-    expect.objectContaining({ fromNode: "card-0", toNode: "card-1", toEnd: "none" }),
-  ])
+  expect(board.edges).toEqual([{ id: "edge-1-2", fromNode: "card-1", toNode: "card-2", toEnd: "arrow" }])
 })
 
 it("при двух несвязных ответах делает доску из текста и сохраняет ссылки", async () => {
@@ -62,7 +61,7 @@ it("при двух несвязных ответах делает доску и
     { baseUrl: "http://localhost", model: "test" },
     "",
     "Тема",
-    [source],
+    source,
     ref,
     () => {},
     new AbortController().signal,
@@ -88,11 +87,110 @@ it("учитывает конец длинного конспекта в общ�
     { baseUrl: "http://localhost", model: "test" },
     "",
     "Статья",
-    boardSourceChunks(input),
+    input,
     ref,
     () => {},
     new AbortController().signal,
   )
   expect(vi.mocked(chat).mock.calls[2][2][1].content).toContain("Ограничения")
   expect(data.nodes.find((node) => node.id === "card-1")?.note).toEqual({ ...ref, block: 3, quote: "часть 4" })
+})
+
+it("переспрашивает модель, если карточка ссылается на фрагмент, которого нет в конспекте", async () => {
+  vi.mocked(chat)
+    .mockResolvedValueOnce(JSON.stringify({ ...plan, cards: [{ ...plan.cards[0], source: 999 }, plan.cards[1]] }))
+    .mockResolvedValueOnce(JSON.stringify(plan))
+  const { data, fallback } = await generateNoteBoard(
+    { baseUrl: "", model: "test" },
+    "",
+    "Подготовка",
+    parts,
+    ref,
+    () => {},
+    new AbortController().signal,
+  )
+  expect(chat).toHaveBeenCalledTimes(2)
+  expect(fallback).toBe(false)
+  expect(data.nodes.find(({ id }) => id === "card-0")?.note?.block).toBe(2)
+})
+
+it("укладывает восемь групп таблицы в два ряда и переносит все 25 строк и отдельный блок без сокращений", async () => {
+  const rows: BoardSourcePart[] = Array.from({ length: 25 }, (_, i) => {
+    const id = i + 1
+    const cells = [`Раздел ${Math.min(Math.floor(i / 3), 7) + 1}`, `Позиция ${id}`, `Полное описание ${id}. `.repeat(20).trim()]
+    return { id, block: 1, quote: cells[1], text: cells.join("\n"), table: { columns: ["Раздел", "Название", "Описание"], cells } }
+  })
+  const appendix = { id: 26, block: 2, quote: "Примечание", label: "Примечание", text: "Примечание. \nВсе значения предварительные." }
+  const { data } = await generateNoteBoard(
+    { baseUrl: "", model: "test" },
+    "",
+    "Справочник",
+    [...rows, appendix],
+    ref,
+    () => {},
+    new AbortController().signal,
+  )
+  expect(chat).not.toHaveBeenCalled()
+  const frames = data.nodes.filter(({ type }) => type === "group")
+  const positions = data.nodes.filter(({ id }) => id.startsWith("row-"))
+  expect(frames).toHaveLength(8)
+  expect(positions).toHaveLength(25)
+  expect(frames.slice(0, 4).map(({ x }) => x)).toEqual(frames.slice(4).map(({ x }) => x))
+  expect(new Set(frames.map(({ y }) => y)).size).toBe(2)
+  for (const row of rows) {
+    const node = positions.find(({ id }) => id === `row-${row.id}`)!
+    expect(node.text).toBe(`### ${row.table!.cells[1]}\n${row.table!.cells[2]}`)
+    expect(frames.filter((frame) => insideGroup(frame, node)).map(({ label }) => label)).toEqual([row.table!.cells[0]])
+  }
+  expect(data.edges).toHaveLength(8)
+  expect(data.edges.every(({ fromNode, toNode, label }) => fromNode === "source" && frames.some(({ id }) => toNode === id) && !label)).toBe(
+    true,
+  )
+  expect(data.nodes.find(({ text }) => text?.includes("предварительные"))).toMatchObject({
+    text: "### Примечание\nВсе значения предварительные.",
+  })
+})
+
+it("использует подсказку модели о столбцах, но переносит все строки смешанного конспекта из источника", async () => {
+  const rows = ["А", "Б"].map((title, i) => {
+    const cells = [title, `Описание ${title}`, "Архив"]
+    return { id: i + 2, block: 2, quote: title, text: cells.join("\n"), table: { columns: ["Имя", "Описание", "Папка"], cells } }
+  })
+  vi.mocked(chat).mockResolvedValueOnce(
+    '{"status":"ready","groups":[],"cards":[{"title":"Порядок","text":"Сортировка по алфавиту","source":1}],"edges":[],"tables":[{"block":2,"titleColumn":0,"groupColumn":2}]}',
+  )
+  const { data } = await generateNoteBoard(
+    { baseUrl: "", model: "test" },
+    "",
+    "Архив",
+    [{ ...parts[0], text: "Записи отсортированы по алфавиту" }, ...rows],
+    ref,
+    () => {},
+    new AbortController().signal,
+  )
+  expect(vi.mocked(chat).mock.calls[0][2][1].content).toContain('"cells":["А","Описание А","Архив"]')
+  expect(data.nodes.find(({ type }) => type === "group")?.label).toBe("Архив")
+  expect(data.nodes.filter(({ id }) => id.startsWith("row-")).map(({ text }) => text)).toEqual(["### А\nОписание А", "### Б\nОписание Б"])
+  expect(data.nodes.find(({ id }) => id === "card-0")?.text).toBe("### Порядок\nСортировка по алфавиту")
+})
+
+it("возвращает пропущенные пункты списка и сохраняет их исходный текст и порядок", async () => {
+  const source: BoardSourcePart[] = [
+    { id: 1, text: "Состав работ", block: 3, quote: "Состав работ", kind: "heading", level: 2 },
+    ...["Первый", "Второй", "Третий"].map((text, index) => ({ id: index + 2, text, block: 4, quote: text, kind: "listItem" as const })),
+  ]
+  const board = await materializeNoteBoard(
+    '{"cards":[{"title":"Три","source":4},{"title":"Один","source":2}],"layout":"groups"}',
+    "Работы",
+    source,
+    ref,
+  )
+  const frame = board.nodes.find(({ type }) => type === "group")!
+  expect(frame.label).toBe("Состав работ")
+  expect(board.nodes.filter((node) => node.type === "text" && insideGroup(frame, node)).map(({ text }) => text)).toEqual([
+    "### Первый",
+    "### Второй",
+    "### Третий",
+  ])
+  expect(board.edges).toHaveLength(1)
 })

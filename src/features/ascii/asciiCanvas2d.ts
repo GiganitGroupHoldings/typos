@@ -1,3 +1,4 @@
+import type { AsciiAnimation } from "./animation"
 import type { BackdropMedia } from "./backdropMedia"
 import {
   drawPhotoChars,
@@ -11,6 +12,55 @@ import {
 import type { AsciiMountOptions, AsciiRenderer, AsciiRenderOptions } from "./renderer"
 
 const FONT = '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace'
+
+function glyphStamps(masks: AsciiAnimation["masks"]) {
+  const stamps = new Map<string, HTMLCanvasElement>()
+  if (!masks) return stamps
+  for (const [char, mask] of masks.glyphs) {
+    const stamp = document.createElement("canvas")
+    stamp.width = masks.width
+    stamp.height = masks.height
+    const ctx = stamp.getContext("2d")
+    if (!ctx) continue
+    const image = ctx.createImageData(masks.width, masks.height)
+    image.data.fill(255)
+    mask.forEach((alpha, index) => (image.data[index * 4 + 3] = alpha))
+    ctx.putImageData(image, 0, 0)
+    stamps.set(char, stamp)
+  }
+  return stamps
+}
+
+export function animationAtlas(animation: AsciiAnimation, cellW: number, cellH: number, contrast: number, color: string) {
+  const image = document.createElement("canvas")
+  const columns = animation.glyphs.length > 2048 ? 64 : 32
+  image.width = columns * cellW
+  image.height = Math.ceil(animation.glyphs.length / columns) * cellH
+  const ctx = image.getContext("2d")
+  if (ctx) {
+    const stamps = glyphStamps(animation.masks)
+    ctx.font = `${cellH * 0.92}px ${FONT}`
+    ctx.textBaseline = "middle"
+    ctx.textAlign = "center"
+    ctx.fillStyle = stamps.size ? "#fff" : color
+    ctx.imageSmoothingEnabled = false
+    animation.glyphs.forEach(({ char, opacity }, index) => {
+      ctx.globalAlpha = Math.max(0, Math.min(1, 0.5 + (opacity - 0.5) * (contrast / 100)))
+      const x = (index % columns) * cellW
+      const y = Math.floor(index / columns) * cellH
+      const stamp = stamps.get(char)
+      if (stamp) ctx.drawImage(stamp, x, y, cellW, cellH)
+      else ctx.fillText(char, x + cellW / 2, y + cellH / 2, cellW)
+    })
+    if (stamps.size && color !== "#fff") {
+      ctx.globalAlpha = 1
+      ctx.globalCompositeOperation = "source-in"
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, image.width, image.height)
+    }
+  }
+  return { image, cellW, cellH, columns, contrast, color }
+}
 
 /** Запасной рендер на Canvas 2D: текст, а также браузеры без WebGL2. */
 export function mountAsciiCanvas2d(canvas: HTMLCanvasElement, media: BackdropMedia, mount: AsciiMountOptions): AsciiRenderer {
@@ -35,6 +85,7 @@ export function mountAsciiCanvas2d(canvas: HTMLCanvasElement, media: BackdropMed
   let photo: AsciiPhoto | undefined
   let sampledContrast: number | undefined
   let destroyed = false
+  let atlas: ReturnType<typeof animationAtlas> | undefined
 
   const draw = (now: number, force = false) => {
     const { rect, detail, contrast } = options
@@ -45,10 +96,45 @@ export function mountAsciiCanvas2d(canvas: HTMLCanvasElement, media: BackdropMed
     }
     const areaW = bounds.w * width
     const areaH = bounds.h * height
-    const w = Math.min(areaW, areaH * media.aspect)
+    const w = mount.cover ? Math.max(areaW, areaH * media.aspect) : Math.min(areaW, areaH * media.aspect)
     const h = w / media.aspect
     const x = bounds.x * width + (areaW - w) / 2
     const y = bounds.y * height + (areaH - h) / 2
+
+    if (media.kind === "animation") {
+      const art = media.animation
+      const index = reduced.matches ? 0 : Math.floor(((now - start) * art.fps) / 1000) % art.frames
+      if (!force && previous === index) return
+      previous = index
+      const dx = w / art.cols
+      const dy = h / art.rows
+      const scale = Math.min(window.devicePixelRatio || 1, 2)
+      const cellW = Math.max(8, Math.min(32, Math.ceil(dx * scale)))
+      const cellH = Math.max(10, Math.min(40, Math.ceil(dy * scale)))
+      if (!atlas || atlas.cellW !== cellW || atlas.cellH !== cellH || atlas.contrast !== contrast || atlas.color !== color)
+        atlas = animationAtlas(art, cellW, cellH, contrast, color)
+      const { image, columns } = atlas
+      const offset = index * art.cols * art.rows
+      ctx.clearRect(0, 0, width, height)
+      for (let row = 0; row < art.rows; row++) {
+        for (let col = 0; col < art.cols; col++) {
+          const glyph = art.cells[offset + row * art.cols + col] - 1
+          if (glyph >= 0)
+            ctx.drawImage(
+              image,
+              (glyph % columns) * cellW,
+              Math.floor(glyph / columns) * cellH,
+              cellW,
+              cellH,
+              x + col * dx,
+              y + row * dy,
+              dx,
+              dy,
+            )
+        }
+      }
+      return
+    }
 
     if (media.kind === "text") {
       const { art } = media
@@ -98,7 +184,7 @@ export function mountAsciiCanvas2d(canvas: HTMLCanvasElement, media: BackdropMed
     width = canvas.clientWidth
     height = canvas.clientHeight
     // У фото и видео клетки размером ~6 px: лишние пиксели на Retina ничего не дают.
-    const limit = media.kind === "text" ? 2 : 1
+    const limit = media.kind === "text" || media.kind === "animation" ? 2 : 1
     const dpr = Math.min(window.devicePixelRatio || 1, limit)
     canvas.width = Math.round(width * dpr)
     canvas.height = Math.round(height * dpr)
@@ -137,7 +223,8 @@ export function mountAsciiCanvas2d(canvas: HTMLCanvasElement, media: BackdropMed
       return
     }
     if (video) void video.play().catch(() => {})
-    if (video || gif?.animated || (media.kind === "text" && media.art.fps)) frame = requestAnimationFrame(tick)
+    if (video || gif?.animated || media.kind === "animation" || (media.kind === "text" && media.art.fps))
+      frame = requestAnimationFrame(tick)
   }
 
   const resizeObserver = new ResizeObserver(resize)
@@ -149,6 +236,7 @@ export function mountAsciiCanvas2d(canvas: HTMLCanvasElement, media: BackdropMed
   video?.addEventListener("seeked", drawNow)
   // Моноширинный шрифт подгружается позже первого кадра — перезамер после него.
   void document.fonts?.ready.then(() => {
+    atlas = undefined
     if (!destroyed) drawNow()
   })
   readColors()

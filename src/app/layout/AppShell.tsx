@@ -16,7 +16,7 @@ import { ToolDialog } from "@/features/tools/ToolDialog"
 import { cn } from "@/lib/utils"
 import { SyncedAdapter } from "@/storage/syncedAdapter"
 import { basename } from "@/storage/VaultAdapter"
-import { useSubject } from "@/vault/hooks"
+import { useRootSubject, useSubject } from "@/vault/hooks"
 import { useVault } from "@/vault/store"
 import { AppSidebar } from "./AppSidebar"
 import { ConnectionBanner } from "./ConnectionBanner"
@@ -76,9 +76,11 @@ export function AppShell() {
   useRefreshOnFocus()
   useServerSync()
   useSearchShortcut()
-  const { subjectId } = useParams()
-
-  useAccentSync(useSubject(subjectId)?.color)
+  const { subjectId, noteId } = useParams()
+  const subject = useSubject(subjectId)
+  const isFolder = Boolean(subject?.parentId)
+  const showList = subjectId && (!isFolder || noteId)
+  useAccentSync(useRootSubject(subjectId)?.color)
   const { pathname } = useLocation()
   const focusMode = useUi((s) => s.focusMode)
   const listOpen = useUi((s) => s.listOpen)
@@ -92,7 +94,7 @@ export function AppShell() {
       <FocusSync />
       <AppSidebar />
       <SidebarInset className="flex-row overflow-hidden bg-transparent">
-        {subjectId && !focusMode && <ListColumn />}
+        {showList && !focusMode && <ListColumn />}
 
         <div id="main" className={cn("relative flex min-w-0 flex-1 flex-col", pathname.includes("/n/") && "paper")}>
           <div className="glass-bar absolute inset-x-0 top-0 z-20">
@@ -102,11 +104,11 @@ export function AppShell() {
           <div key={pathname} className="thin-scrollbar app-scroll min-h-0 flex-1 overflow-y-auto pt-14 md:pt-12">
             <Outlet />
           </div>
-          <PinsDrawer />
+          {!isFolder && <PinsDrawer />}
         </div>
       </SidebarInset>
       <FloatingWindows />
-      {subjectId && <SubjectListSheet open={listOpen} onOpenChange={setListOpen} />}
+      {showList && <SubjectListSheet open={listOpen} onOpenChange={setListOpen} />}
       <CommandPalette />
       <NewSubjectDialog />
       <PinEditorDialog />

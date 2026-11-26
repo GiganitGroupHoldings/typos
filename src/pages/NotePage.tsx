@@ -1,5 +1,5 @@
 import { motion } from "motion/react"
-import { Link, Navigate, useParams, useSearchParams } from "react-router"
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router"
 import { translate } from "@/app/i18n"
 import { NoteEditor } from "@/editor/NoteEditor"
 import { noteHref } from "@/features/notes/subnotes"
@@ -8,12 +8,14 @@ import { useNote, useSubject } from "@/vault/hooks"
 
 export function NotePage() {
   const { subjectId, noteId } = useParams()
+  const { search, hash } = useLocation()
   const [params] = useSearchParams()
   const note = useNote(noteId)
   const parent = useNote(note?.meta.parentNoteId)
   const subject = useSubject(subjectId)
+  if (note && note.subjectId !== subjectId) return <Navigate to={noteHref(note) + search + hash} replace />
   if (!subject) return <Navigate to="/" replace />
-  if (!note || note.subjectId !== subject.id) return <Navigate to={`/s/${subject.id}`} replace />
+  if (!note) return <Navigate to={`/s/${subject.id}`} replace />
 
   return (
     <motion.div {...pageEnter} key={note.id} className="min-h-full">

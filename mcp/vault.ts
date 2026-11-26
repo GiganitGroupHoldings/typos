@@ -5,15 +5,21 @@ import { normalizeMarkdownMath } from "@/editor/texImport"
 import { boardText } from "@/features/boards/model"
 import { SUBJECT_COLOR_IDS } from "@/lib/subjectPalette"
 import { basename, joinPath, type VaultAdapter } from "@/storage/VaultAdapter"
-import type { Board, Note, Subject, SubjectColor, SubjectIcon, ToolIcon } from "@/types"
-import { genId, NOTES_DIR } from "@/vault/format"
+import type { Board, Note, Subject, SubjectColor, SubjectIcon, Tool, ToolIcon } from "@/types"
+import { genId, NOTES_DIR, SUBFOLDERS_DIR } from "@/vault/format"
 import * as repo from "@/vault/repo"
 import { boardForModel, editBoard, type BoardEdit } from "./boards"
 import { fetchPublic } from "./fetchPublic"
 import { LocalFiles } from "./localFiles"
+import { readProjectText, type ProjectReadOptions } from "./projectText"
 
 const MAX_IMAGE = 25 * 1024 * 1024
 const norm = (s: string) => s.toLowerCase().replaceAll("ё", "е").trim()
+const folderPath = (subject: Subject) => subject.dir.replaceAll(`/${SUBFOLDERS_DIR}/`, "/")
+const folderRef = (ref: string) => ref.split("/").map(norm).join("/")
+const subtree = (subjects: Subject[], root: Subject) =>
+  new Set(subjects.filter((s) => s.id === root.id || s.dir.startsWith(`${root.dir}/${SUBFOLDERS_DIR}/`)).map((s) => s.id))
+const projectInfo = (tool: Tool) => ({ id: tool.id, name: tool.name, kind: tool.kind, file: basename(tool.path) })
 
 export type UpdateMode = "replace" | "append" | "replace_section"
 
@@ -30,12 +36,19 @@ export class StudyVault {
     this.files = options.remote ? new LocalFiles([]) : (options.files ?? new LocalFiles([]))
   }
 
-  private load = () => repo.loadVault(this.a)
+  private load = () => repo.loadVault(this.a, { includeProjectSizes: false })
 
   private subject(data: repo.VaultData, ref: string): Subject {
-    const matches = data.subjects.filter((x) => norm(x.name) === norm(ref))
-    const s = data.subjects.find((x) => x.id === ref) ?? matches.find((x) => !x.parentId) ?? (matches.length === 1 ? matches[0] : undefined)
-    if (!s && matches.length > 1) throw new Error(`Несколько папок с названием «${ref}». Укажи id из list_subjects.`)
+    const requested = folderRef(ref)
+    const paths = data.subjects.filter((x) => folderRef(folderPath(x)) === requested)
+    const matches = data.subjects.filter((x) => norm(x.name) === requested)
+    const s =
+      data.subjects.find((x) => x.id === ref) ??
+      paths.find((x) => folderPath(x) === ref.trim()) ??
+      (paths.length === 1 ? paths[0] : undefined) ??
+      (matches.length === 1 ? matches[0] : undefined)
+    if (!s && (paths.length > 1 || matches.length > 1))
+      throw new Error(`Несколько папок с названием «${ref}». Укажи id или путь из list_subjects.`)
     if (!s) throw new Error(`Нет предмета «${ref}». Есть: ${data.subjects.map((x) => x.name).join(", ") || "пока ни одного"}`)
     return s
   }
@@ -57,6 +70,7 @@ export class StudyVault {
     return d.subjects.map((s) => ({
       id: s.id,
       name: s.name,
+      folderPath: folderPath(s),
       color: s.color,
       ...(s.customColor ? { customColor: s.customColor } : {}),
       ...(s.parentId ? { parentId: s.parentId } : {}),
@@ -80,27 +94,34 @@ export class StudyVault {
     return { id: s.id, name: s.name, created: true }
   }
 
-  async getSubject(ref: string) {
+  async getSubject(ref: string, recursive = false) {
     const d = await this.load()
     const s = this.subject(d, ref)
+    const descendants = recursive ? subtree(d.subjects, s) : new Set([s.id])
+    const folders = new Map(d.subjects.map((folder) => [folder.id, folderPath(folder)]))
+    const location = (id: string) => ({ subjectId: id, folderPath: folders.get(id) })
     return {
       id: s.id,
       name: s.name,
+      folderPath: folderPath(s),
       ...(s.parentId ? { parentId: s.parentId } : {}),
-      subfolders: d.subjects.filter((child) => child.parentId === s.id).map(({ id, name }) => ({ id, name })),
+      subfolders: d.subjects
+        .filter((child) => (recursive ? child.id !== s.id && descendants.has(child.id) : child.parentId === s.id))
+        .map((child) => ({ id: child.id, name: child.name, parentId: child.parentId, folderPath: folderPath(child) })),
       notes: d.notes
-        .filter((n) => n.subjectId === s.id)
+        .filter((n) => descendants.has(n.subjectId))
         .sort((x, y) => y.updated.localeCompare(x.updated))
         .map((n) => ({
           id: n.id,
           title: n.title,
           updated: n.updated,
           excerpt: n.excerpt,
+          ...location(n.subjectId),
           ...(n.meta.parentNoteId ? { parentNoteId: n.meta.parentNoteId } : {}),
           ...(n.meta.source ? { source: n.meta.source } : {}),
         })),
       pins: d.pins
-        .filter((p) => p.subjectId === s.id)
+        .filter((p) => descendants.has(p.subjectId))
         .map((p) => ({
           id: p.id,
           title: p.title,
@@ -111,11 +132,12 @@ export class StudyVault {
           quiz: p.quiz,
           url: p.url,
           icon: p.icon,
+          ...location(p.subjectId),
         })),
-      tools: d.tools.filter((t) => t.subjectId === s.id).map((t) => ({ id: t.id, name: t.name, kind: t.kind, file: basename(t.path) })),
+      tools: d.tools.filter((t) => descendants.has(t.subjectId)).map((t) => ({ ...projectInfo(t), ...location(t.subjectId) })),
       boards: d.boards
-        .filter((b) => b.subjectId === s.id)
-        .map((b) => ({ id: b.id, name: b.name, nodes: b.data.nodes.length, edges: b.data.edges.length })),
+        .filter((b) => descendants.has(b.subjectId))
+        .map((b) => ({ id: b.id, name: b.name, nodes: b.data.nodes.length, edges: b.data.edges.length, ...location(b.subjectId) })),
     }
   }
 
@@ -124,6 +146,23 @@ export class StudyVault {
     const n = this.note(d, id)
     const s = d.subjects.find((x) => x.id === n.subjectId)!
     return { id: n.id, subject: s.name, title: n.title, path: n.path, updated: n.updated, ...n.meta, markdown: n.body }
+  }
+
+  async readProject(id: string, options: ProjectReadOptions) {
+    const data = await this.load()
+    const project = data.tools.find((item) => item.id === id)
+    if (!project) throw new Error(`Нет файла проекта с id «${id}». Получи id через get_subject или search.`)
+    if (project.kind !== "pdf" && project.kind !== "docx")
+      throw new Error("Чтение текста доступно для файлов DOCX и PDF. Проверь поле kind в списке проектов.")
+    const file = await this.a.readBlob(project.path)
+    if (!file) throw new Error("Файл проекта не найден. Обнови список проектов и попробуй ещё раз.")
+    const subject = data.subjects.find((item) => item.id === project.subjectId)
+    return {
+      ...projectInfo(project),
+      subjectId: project.subjectId,
+      folderPath: subject && folderPath(subject),
+      ...(await readProjectText(project.kind, file, options)),
+    }
   }
 
   async createNote(input: { subject: string; title: string; markdown: string; source?: string }) {
@@ -264,13 +303,21 @@ export class StudyVault {
 
   async search(input: { query: string; subject?: string; limit?: number }) {
     const d = await this.load()
-    const only = input.subject ? this.subject(d, input.subject).id : undefined
+    const only = input.subject ? subtree(d.subjects, this.subject(d, input.subject)) : undefined
     const terms = norm(input.query).split(/\s+/).filter(Boolean)
     if (!terms.length) return []
-    const name = (id: string) => d.subjects.find((s) => s.id === id)?.name
-    const hits: { kind: "note" | "pin" | "board"; id: string; subject?: string; title: string; snippet: string; score: number }[] = []
-    const consider = (kind: "note" | "pin" | "board", id: string, subjectId: string, title: string, text: string) => {
-      if (only && subjectId !== only) return
+    const subjects = new Map(d.subjects.map((s) => [s.id, s]))
+    const hits: {
+      kind: "note" | "pin" | "board" | "project"
+      id: string
+      subject?: string
+      folderPath?: string
+      title: string
+      snippet: string
+      score: number
+    }[] = []
+    const consider = (kind: (typeof hits)[number]["kind"], id: string, subjectId: string, title: string, text: string) => {
+      if (only && !only.has(subjectId)) return
       const hay = norm(`${title}\n${text}`)
       if (!terms.every((t) => hay.includes(t))) return
       const score = terms.reduce((sum, t) => sum + hay.split(t).length - 1 + (norm(title).includes(t) ? 5 : 0), 0)
@@ -279,11 +326,13 @@ export class StudyVault {
         .slice(at, at + 180)
         .replace(/\s+/g, " ")
         .trim()}…`
-      hits.push({ kind, id, subject: name(subjectId), title, snippet, score })
+      const folder = subjects.get(subjectId)
+      hits.push({ kind, id, subject: folder?.name, folderPath: folder && folderPath(folder), title, snippet, score })
     }
     for (const n of d.notes) consider("note", n.id, n.subjectId, n.title, n.body)
     for (const p of d.pins) consider("pin", p.id, p.subjectId, p.title, `${p.tex ?? ""}\n${p.text ?? ""}`)
     for (const b of d.boards) consider("board", b.id, b.subjectId, b.name, boardText(b.data))
+    for (const t of d.tools) consider("project", t.id, t.subjectId, t.name, basename(t.path))
     return hits.sort((x, y) => y.score - x.score).slice(0, input.limit ?? 20)
   }
 

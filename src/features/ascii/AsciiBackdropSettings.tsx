@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { translate, useLanguage } from "@/app/i18n"
 import { Button } from "@/components/ui/Button"
 import { errorText } from "@/lib/errors"
+import { ASCII_ANIMATION_FILE_MIB } from "./animation"
 import { useAsciiBackdrop, useBackdropEditor } from "./backdropStore"
 
 const MIB = 1024 * 1024
@@ -14,11 +15,12 @@ export function AsciiBackdropSettings({ onClose }: { onClose: () => void }) {
   const open = useBackdropEditor((s) => s.open)
   const photoInput = useRef<HTMLInputElement>(null)
   const videoInput = useRef<HTMLInputElement>(null)
+  const animationInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
 
-  const pick = (file: File | undefined, kind: "photo" | "video") => {
+  const pick = (file: File | undefined, kind: "photo" | "video" | "animation") => {
     if (!file) return
-    const limit = kind === "photo" ? 20 : 100
+    const limit = { photo: 20, video: 100, animation: ASCII_ANIMATION_FILE_MIB }[kind]
     if (file.size > limit * MIB) {
       toast.error(translate("Файл больше {0} МБ. Выбери файл поменьше.", limit))
       return
@@ -49,6 +51,9 @@ export function AsciiBackdropSettings({ onClose }: { onClose: () => void }) {
         <Button size="sm" variant="outline" onClick={() => videoInput.current?.click()}>
           {translate("Загрузить видео или GIF")}
         </Button>
+        <Button size="sm" variant="outline" onClick={() => animationInput.current?.click()}>
+          {translate("Загрузить ASCII-анимацию (.json)")}
+        </Button>
         <Button
           size="sm"
           variant="outline"
@@ -63,7 +68,8 @@ export function AsciiBackdropSettings({ onClose }: { onClose: () => void }) {
       {items.map((item, index) => (
         <div key={item.id} className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-sm">
-            {translate({ photo: "Фото", video: "Видео", gif: "GIF", text: "ASCII-рисунок" }[item.source.kind])} {index + 1}
+            {translate({ photo: "Фото", video: "Видео", gif: "GIF", text: "ASCII-рисунок", animation: "ASCII-анимация" }[item.source.kind])}{" "}
+            {index + 1}
           </span>
           <Button
             size="sm"
@@ -79,6 +85,16 @@ export function AsciiBackdropSettings({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       ))}
+      <input
+        ref={animationInput}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={(event) => {
+          pick(event.currentTarget.files?.[0], "animation")
+          event.currentTarget.value = ""
+        }}
+      />
       <input
         ref={photoInput}
         type="file"

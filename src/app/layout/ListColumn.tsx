@@ -151,7 +151,8 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
   const pins = usePinsOf(subjectId)
   const tools = useToolsOf(subjectId)
   const boards = useBoardsOf(subjectId)
-  const tab = useCurrentTab()
+  const currentTab = useCurrentTab()
+  const tab = subject?.parentId ? "notes" : currentTab
   const [, setParams] = useSearchParams()
   const openWindow = useUi((s) => s.openWindow)
   const windows = useUi((s) => s.windows)
@@ -168,28 +169,32 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
       className={cn("liquid-column-soft relative flex h-full flex-col", drop.over && "ring-2 ring-highlight ring-inset", className)}
     >
       <header className="flex items-center gap-2.5 px-4 pt-4 pb-3">
-        <SubjectBadge subject={subject} />
+        {!subject.parentId && <SubjectBadge subject={subject} />}
         <h2 className="flex-1 truncate text-[15px] font-semibold tracking-tight">{subject.name}</h2>
         <CreateButton subject={subject} tab={tab} />
       </header>
 
-      <div role="tablist" aria-label={translate("Разделы предмета")} className="liquid-2 mx-4 mb-2 flex rounded-xl p-1">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setParams({ tab: t.id })}
-            className={cn(
-              "relative flex-1 rounded-lg py-1.5 text-[13px] font-medium transition-colors duration-(--dur-fast) outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              tab === t.id ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {tab === t.id && <motion.span layoutId="tab-pill" transition={spring} className="liquid-active absolute inset-0 rounded-lg" />}
-            <span className="relative">{translate(t.label)}</span>
-          </button>
-        ))}
-      </div>
+      {!subject.parentId && (
+        <div role="tablist" aria-label={translate("Разделы предмета")} className="liquid-2 mx-4 mb-2 flex rounded-xl p-1">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setParams({ tab: t.id })}
+              className={cn(
+                "relative flex-1 rounded-lg py-1.5 text-[13px] font-medium transition-colors duration-(--dur-fast) outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                tab === t.id ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {tab === t.id && (
+                <motion.span layoutId="tab-pill" transition={spring} className="liquid-active absolute inset-0 rounded-lg" />
+              )}
+              <span className="relative">{translate(t.label)}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <motion.ul
         key={`${subject.id}-${tab}`}
@@ -207,6 +212,7 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
                 <Link
                   data-ui-hover="sidebar-row"
                   to={`/s/${subject.id}/n/${n.id}`}
+                  draggable
                   viewTransition
                   onClick={onNavigate}
                   data-active={noteId === n.id || undefined}

@@ -10,6 +10,7 @@ export interface AsciiMountOptions {
   local: boolean
   preview: boolean
   removeBackground: boolean
+  cover?: boolean
 }
 
 export interface AsciiRenderer {

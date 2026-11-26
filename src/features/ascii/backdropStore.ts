@@ -1,16 +1,18 @@
 import { delMany, getMany, setMany } from "idb-keyval"
 import { create } from "zustand"
 import { genId } from "@/vault/format"
-import { overlaps } from "./backdropLayout"
+import { ASCII_ANIMATION_FILE_LIMIT } from "./animation"
+import { FULL_BACKDROP_RECT, overlaps } from "./backdropLayout"
 import { parseAsciiArt } from "./format"
 import { clampRect, DEFAULT_CONTRAST, DEFAULT_DETAIL, normalizeContrast, normalizeDetail, type AsciiRect } from "./photo"
 
-export type AsciiSource = { kind: "photo" | "video" | "gif"; blob: Blob } | { kind: "text"; text: string }
+export type AsciiSource = { kind: "photo" | "video" | "gif" | "animation"; blob: Blob } | { kind: "text"; text: string }
 
 export interface AsciiBackground {
   id: string
   source: AsciiSource
   rect: AsciiRect
+  fullscreen?: boolean
   detail: number
   contrast: number
   contrastEnabled: boolean
@@ -21,6 +23,7 @@ export interface BackdropDraft {
   id?: string
   source: AsciiSource | null
   rect?: AsciiRect
+  fullscreen?: boolean
   detail?: number
   contrast?: number
   contrastEnabled?: boolean
@@ -40,23 +43,42 @@ function readRect(value: unknown): AsciiRect | null {
 
 export function readBackground(value: unknown): AsciiBackground | null {
   if (!value || typeof value !== "object") return null
-  const { id, source, rect: storedRect, detail, contrast, contrastEnabled, removeBackground } = value as Partial<AsciiBackground>
+  const {
+    id,
+    source,
+    rect: storedRect,
+    fullscreen,
+    detail,
+    contrast,
+    contrastEnabled,
+    removeBackground,
+  } = value as Partial<AsciiBackground>
   const rect = readRect(storedRect)
   if (!rect || !source) return null
   if (source.kind === "text") {
     if (typeof source.text !== "string" || !parseAsciiArt(source.text).ok) return null
-  } else if ((source.kind !== "photo" && source.kind !== "video" && source.kind !== "gif") || !(source.blob instanceof Blob)) return null
+  } else if (
+    (source.kind !== "photo" && source.kind !== "video" && source.kind !== "gif" && source.kind !== "animation") ||
+    !(source.blob instanceof Blob) ||
+    (source.kind === "animation" && source.blob.size > ASCII_ANIMATION_FILE_LIMIT)
+  )
+    return null
   const savedContrast = normalizeContrast(contrast)
   return {
     id: typeof id === "string" && id ? id : genId(),
     source,
-    rect,
+    rect: source.kind === "animation" && fullscreen ? FULL_BACKDROP_RECT : rect,
+    fullscreen: source.kind === "animation" && fullscreen === true,
     detail: normalizeDetail(detail),
     contrast: savedContrast,
     contrastEnabled:
       source.kind !== "text" && (typeof contrastEnabled === "boolean" ? contrastEnabled : savedContrast !== DEFAULT_CONTRAST),
     removeBackground: source.kind === "photo" && removeBackground === true,
   }
+}
+
+function conflicts(a: AsciiBackground, b: AsciiBackground): boolean {
+  return !a.fullscreen && !b.fullscreen && overlaps(a.rect, b.rect)
 }
 
 interface AsciiBackdropState {
@@ -77,7 +99,7 @@ export const useAsciiBackdrop = create<AsciiBackdropState>((set, state) => {
         const items: AsciiBackground[] = []
         for (const entry of Array.isArray(saved) ? saved : [saved]) {
           const item = readBackground(entry)
-          if (item && !items.some((other) => other.id === item.id || overlaps(item.rect, other.rect))) items.push(item)
+          if (item && !items.some((other) => other.id === item.id || conflicts(item, other))) items.push(item)
         }
         set({ items })
         return
@@ -121,7 +143,7 @@ export const useAsciiBackdrop = create<AsciiBackdropState>((set, state) => {
     load,
     save: (background) =>
       change((items) => {
-        if (items.some((item) => item.id !== background.id && overlaps(item.rect, background.rect))) {
+        if (items.some((item) => item.id !== background.id && conflicts(item, background))) {
           throw new Error("Элементы ASCII-фона пересекаются — сдвинь один из них.")
         }
         return items.some((item) => item.id === background.id)

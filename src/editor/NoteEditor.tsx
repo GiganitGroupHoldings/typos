@@ -29,7 +29,7 @@ import { AiAssistant } from "@/features/ai/AiAssistant"
 import { CLOSED_ASSISTANT, type AssistantView } from "@/features/ai/assistantView"
 import { chat } from "@/features/ai/client"
 import { loadAiKey } from "@/features/ai/keyStore"
-import { boardSourceChunks, generateNoteBoard } from "@/features/ai/noteBoard"
+import { generateNoteBoard } from "@/features/ai/noteBoard"
 import { AI_TEXT_LIMIT, summaryRequest, textRequest, type AiAction, type AiCommand, type SummaryScope } from "@/features/ai/prompts"
 import { exportMarkdown } from "@/features/notes/exportMarkdown"
 import { ExportMarkdownButton } from "@/features/notes/ExportMarkdownButton"
@@ -294,7 +294,9 @@ export function NoteEditor({
             event.preventDefault()
             const { notes, subjects } = useVault.getState()
             const isNote = href.includes("/n/")
-            const exists = isNote ? notes.some((n) => noteHref(n) === href) : subjects.some((s) => folderHref(s.id) === href)
+            const exists = isNote
+              ? notes.some((n) => href.endsWith(`/n/${encodeURIComponent(n.id)}`))
+              : subjects.some((s) => folderHref(s.id) === href)
             if (exists) void navigate(href)
             else toast.error(translate(isNote ? "Конспект по этой ссылке не найден" : "Папка по этой ссылке не найдена"))
             return true
@@ -664,7 +666,6 @@ export function NoteEditor({
     try {
       const parts = scope === "selection" ? noteBoardParts(doc, selection.from, selection.to) : noteBoardParts(doc)
       if (!parts.length) throw new Error(translate("Для доски нужно хотя бы две связанные мысли. Добавь их в конспект."))
-      const chunks = boardSourceChunks(parts)
       flush()
       const title = doc.firstChild?.type.name === "heading" ? doc.firstChild.textContent.trim() || note.title : note.title
       const key = await loadAiKey().catch(() => null)
@@ -673,7 +674,7 @@ export function NoteEditor({
         { baseUrl: aiBaseUrl, model: aiModel },
         key ?? "",
         title,
-        chunks,
+        parts,
         { subjectId: note.subjectId, noteId: id },
         (message) => toast.loading(message, { id: toastId, cancel }),
         controller.signal,

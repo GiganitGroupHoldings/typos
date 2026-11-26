@@ -28,7 +28,15 @@ export function TopBar() {
   const lens = useLiquidLens({ fallback: "liquid liquid-lava" })
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const backTarget = subject ? (note || tool || board ? `/s/${subject.id}` : "/") : pathname === "/" ? null : "/"
+  const backTarget = subject
+    ? note || tool || board
+      ? `/s/${subject.id}`
+      : subject.parentId
+        ? `/s/${subject.parentId}`
+        : "/"
+    : pathname === "/"
+      ? null
+      : "/"
 
   return (
     <div
@@ -86,7 +94,7 @@ export function TopBar() {
         ) : null}
       </nav>
 
-      {subject && (
+      {subject && (!subject.parentId || noteId) && (
         <Button
           variant="ghost"
           size="icon-sm"
@@ -132,23 +140,25 @@ export function TopBar() {
             {translate("Режим фокуса")} <Kbd>Ctrl \</Kbd>
           </TooltipContent>
         </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={translate("Закреп")}
-              aria-pressed={pinsOpen}
-              onClick={togglePins}
-              className={cn("size-11 rounded-full hover:bg-foreground/5 md:size-7", pinsOpen && "liquid-active hover:bg-transparent")}
-            >
-              <Pin />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="flex items-center gap-2">
-            {translate("Закреп")} <Kbd>Ctrl J</Kbd>
-          </TooltipContent>
-        </Tooltip>
+        {!subject?.parentId && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={translate("Закреп")}
+                aria-pressed={pinsOpen}
+                onClick={togglePins}
+                className={cn("size-11 rounded-full hover:bg-foreground/5 md:size-7", pinsOpen && "liquid-active hover:bg-transparent")}
+              >
+                <Pin />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="flex items-center gap-2">
+              {translate("Закреп")} <Kbd>Ctrl J</Kbd>
+            </TooltipContent>
+          </Tooltip>
+        )}
       </div>
       <WindowControls />
     </div>

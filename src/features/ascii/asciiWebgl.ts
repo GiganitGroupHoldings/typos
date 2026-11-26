@@ -1,3 +1,4 @@
+import { animationAtlas } from "./asciiCanvas2d"
 import type { BackdropMedia } from "./backdropMedia"
 import { GIF_LIGHT_ALPHAS, gridForRect, PHOTO_BACKDROP_ALPHAS, PHOTO_EDITOR_ALPHAS, PHOTO_RAMP, removeSolidBorder } from "./photo"
 import type { AsciiMountOptions, AsciiRenderer, AsciiRenderOptions } from "./renderer"
@@ -48,6 +49,33 @@ void main() {
   float value = shape * alpha;
   if (value <= 0.004) discard;
   outColor = vec4(uColor * value, value);
+}`
+
+const ANIMATION_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp usampler2D uSource;
+uniform sampler2D uAtlas;
+uniform vec4 uRect;
+uniform vec2 uGrid;
+uniform vec2 uAtlasGrid;
+uniform vec3 uColor;
+in vec2 vUv;
+out vec4 outColor;
+
+void main() {
+  vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
+  vec2 position = (uv - uRect.xy) / uRect.zw;
+  if (any(lessThan(position, vec2(0.0))) || any(greaterThanEqual(position, vec2(1.0)))) discard;
+  vec2 cellF = position * uGrid;
+  ivec2 cell = min(ivec2(cellF), ivec2(uGrid) - ivec2(1));
+  int index = int(texelFetch(uSource, cell, 0).r) - 1;
+  if (index < 0) discard;
+  int columns = int(uAtlasGrid.x);
+  vec2 tile = vec2(index % columns, index / columns);
+  vec2 glyph = clamp(fract(cellF), vec2(0.05), vec2(0.95));
+  float alpha = texture(uAtlas, (tile + glyph) / uAtlasGrid).a;
+  outColor = vec4(uColor * alpha, alpha);
 }`
 
 let probe: HTMLCanvasElement | null = null
@@ -118,9 +146,9 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
   return null
 }
 
-function link(gl: WebGL2RenderingContext): WebGLProgram | null {
+function link(gl: WebGL2RenderingContext, fragmentSource: string): WebGLProgram | null {
   const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX)
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT)
+  const fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentSource)
   if (!vertex || !fragment) return null
   const program = gl.createProgram()
   if (!program) return null
@@ -148,7 +176,6 @@ function createTexture(gl: WebGL2RenderingContext): WebGLTexture | null {
 /** Рисует ASCII на видеокарте: один квад вместо тысяч fillText. */
 export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia, mount: AsciiMountOptions): AsciiRenderer | null {
   if (media.kind === "text") return null
-  let atlas = buildAtlas()
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: true })
   if (!gl) return null
   const sampler = document.createElement("canvas")
@@ -162,6 +189,12 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
   let buffer: WebGLBuffer | null = null
   let uniforms: Record<string, WebGLUniformLocation | null> = {}
   let options: AsciiRenderOptions = { rect: null, detail: 50, contrast: 100 }
+  const animation = media.kind === "animation" ? media.animation : null
+  const buildAnimationAtlas = () => (animation ? animationAtlas(animation, 20, 24, options.contrast, "#fff") : null)
+  let animationGlyphs = buildAnimationAtlas()
+  let atlas = animationGlyphs?.image ?? buildAtlas()
+  let previousFrame = -1
+  const start = performance.now()
   let content = { x: 0, y: 0, w: 1, h: 1 }
   let color: [number, number, number] = [0, 0, 0]
   let alphas: number[] = PHOTO_BACKDROP_ALPHAS
@@ -187,14 +220,14 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     // Глубже третьего мипа соседние глифы начинают смешиваться в кашу.
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 3)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, animation ? 2 : 3)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
     gl.generateMipmap(gl.TEXTURE_2D)
     gl.activeTexture(gl.TEXTURE0)
   }
 
   const initResources = () => {
-    program = link(gl)
+    program = link(gl, animation ? ANIMATION_FRAGMENT : FRAGMENT)
     sourceTexture = createTexture(gl)
     atlasTexture = gl.createTexture()
     vao = gl.createVertexArray()
@@ -209,12 +242,14 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     gl.bindVertexArray(null)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    if (animation) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2)
     uploadAtlas()
     uniforms = {
       source: gl.getUniformLocation(program, "uSource"),
       atlas: gl.getUniformLocation(program, "uAtlas"),
       rect: gl.getUniformLocation(program, "uRect"),
       grid: gl.getUniformLocation(program, "uGrid"),
+      atlasGrid: gl.getUniformLocation(program, "uAtlasGrid"),
       color: gl.getUniformLocation(program, "uColor"),
       alphas: gl.getUniformLocation(program, "uAlphas[0]"),
       contrast: gl.getUniformLocation(program, "uContrast"),
@@ -223,6 +258,7 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     cols = 0
     rows = 0
     alphaReady = false
+    previousFrame = -1
     return true
   }
 
@@ -232,7 +268,7 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     const aspect = media.aspect || 1
     const areaW = bounds.w * width
     const areaH = bounds.h * height
-    const artW = Math.min(areaW, areaH * aspect)
+    const artW = mount.cover ? Math.max(areaW, areaH * aspect) : Math.min(areaW, areaH * aspect)
     const artH = artW / aspect
     if (!artW || !artH) {
       cols = 0
@@ -245,7 +281,7 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
       w: artW / width,
       h: artH / height,
     }
-    const grid = gridForRect(artW, artH, options.detail)
+    const grid = animation ?? gridForRect(artW, artH, options.detail)
     if (grid.cols === cols && grid.rows === rows) return
     cols = grid.cols
     rows = grid.rows
@@ -253,7 +289,8 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     sampler.height = rows
     if (sourceTexture) {
       gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      if (animation) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, cols, rows, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, null)
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     }
     alphaReady = false
   }
@@ -267,10 +304,10 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     } else if (media.kind === "gif") {
       samplerCtx.clearRect(0, 0, cols, rows)
       samplerCtx.drawImage(media.gif.image, 0, 0, cols, rows)
-    } else {
+    } else if (media.kind === "photo") {
       samplerCtx.clearRect(0, 0, cols, rows)
       samplerCtx.drawImage(media.image, 0, 0, cols, rows)
-    }
+    } else return false
     if (media.kind === "photo" && !alphaReady) {
       const image = samplerCtx.getImageData(0, 0, cols, rows)
       if (mount.removeBackground) removeSolidBorder(image.data, cols, rows)
@@ -283,12 +320,18 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     return true
   }
 
-  const draw = () => {
+  const draw = (nextFrameOnly = false) => {
     if (destroyed || !program || !sourceTexture || !atlasTexture || !width || !height || !cols || !rows) return
-    if (!sample()) return
+    const index = animation && !reduced ? Math.floor(((performance.now() - start) * animation.fps) / 1000) % animation.frames : 0
+    if (animation ? nextFrameOnly && index === previousFrame : !sample()) return
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sampler)
+    if (animation) {
+      if (index !== previousFrame) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RED_INTEGER, gl.UNSIGNED_SHORT, animation.cells, index * cols * rows)
+        previousFrame = index
+      }
+    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sampler)
     gl.useProgram(program)
     gl.bindVertexArray(vao)
     gl.activeTexture(gl.TEXTURE0)
@@ -299,6 +342,7 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     gl.uniform1i(uniforms.atlas, 1)
     gl.uniform4f(uniforms.rect, content.x, content.y, content.w, content.h)
     gl.uniform2f(uniforms.grid, cols, rows)
+    if (animationGlyphs) gl.uniform2f(uniforms.atlasGrid, animationGlyphs.columns, atlas.height / animationGlyphs.cellH)
     gl.uniform3f(uniforms.color, color[0], color[1], color[2])
     gl.uniform1fv(uniforms.alphas, alphas)
     gl.uniform1f(uniforms.contrast, options.contrast / 100)
@@ -327,7 +371,8 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     if (!nextW || !nextH) return
     width = nextW
     height = nextH
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const maxDpr = animation ? Math.min(2, Math.sqrt(1_500_000 / (nextW * nextH))) : 2
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr)
     const pixelW = Math.round(nextW * dpr)
     const pixelH = Math.round(nextH * dpr)
     if (canvas.width !== pixelW || canvas.height !== pixelH) {
@@ -401,6 +446,13 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
     if (video) void video.play().catch(() => {})
     if (video) startVideo()
     if (gif) startGif()
+    if (animation) {
+      const tick = () => {
+        draw(true)
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+    }
     draw()
   }
 
@@ -447,7 +499,8 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
   // Шрифт приходит позже первого кадра — иначе в атласе окажется запасной.
   void document.fonts?.ready.then(() => {
     if (destroyed || !atlasTexture) return
-    atlas = buildAtlas()
+    animationGlyphs = buildAnimationAtlas()
+    atlas = animationGlyphs?.image ?? buildAtlas()
     uploadAtlas()
     draw()
   })
@@ -459,6 +512,13 @@ export function mountAsciiWebgl(canvas: HTMLCanvasElement, media: BackdropMedia,
       if (next.rect === options.rect && next.detail === options.detail && next.contrast === options.contrast) return
       options = next
       if (!width || !height) return
+      if (animationGlyphs && next.contrast !== animationGlyphs.contrast) {
+        animationGlyphs = buildAnimationAtlas()
+        if (animationGlyphs) {
+          atlas = animationGlyphs.image
+          uploadAtlas()
+        }
+      }
       layout()
       draw()
     },

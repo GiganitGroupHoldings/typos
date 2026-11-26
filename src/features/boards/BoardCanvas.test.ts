@@ -71,6 +71,18 @@ async function click(label: string) {
   await act(async () => button!.click())
 }
 
+it("открывает большую доску из конспекта у первой рамки и отдельно вписывает всю доску", async () => {
+  await openBoard(undefined, [
+    { id: "source", type: "text", x: 800, y: 760, width: 420, height: 70, note: { subjectId: "subject", noteId: "note" } },
+    { id: "section-0", type: "group", x: 0, y: 0, width: 400, height: 600, label: "Первый раздел" },
+    { id: "section-1", type: "group", x: 1440, y: 960, width: 400, height: 800, label: "Последний раздел" },
+  ])
+  const world = host.querySelector<HTMLElement>("[data-board-canvas] > div")!
+  expect(world.style.transform).toBe("translate(36px, 48px) scale(0.85)")
+  await click("Показать всё")
+  expect(Number(world.style.getPropertyValue("--inv"))).toBeGreaterThan(2)
+})
+
 it("помещает маленький заголовок над окружностью даже у вытянутой рамки", async () => {
   const { frame } = await openBoard("circle")
   const label = host.querySelector('[data-node-id="frame"]')!.querySelector<HTMLElement>(".text-center")!

@@ -2,6 +2,8 @@ import type { AsciiRect } from "./photo"
 
 const GAP = 0.012
 
+export const FULL_BACKDROP_RECT: AsciiRect = { x: 0, y: 0, w: 1, h: 1 }
+
 export function overlaps(a: AsciiRect, b: AsciiRect): boolean {
   return a.x < b.x + b.w - 1e-7 && a.x + a.w > b.x + 1e-7 && a.y < b.y + b.h - 1e-7 && a.y + a.h > b.y + 1e-7
 }
