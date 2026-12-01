@@ -36,15 +36,34 @@ jobs:
         run: rustup default stable-x86_64-pc-windows-msvc
       - name: Install dependencies
         run: npm ci
+      - name: Configure Windows updater
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: node scripts/desktopRelease.ts config "$RUNNER_TEMP/typos-updater.json"
       - name: Build Windows installers
-        shell: cmd
-        run: npm run desktop:build -- --target x86_64-pc-windows-msvc --bundles nsis,msi -- --locked
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          config=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            : "${TAURI_SIGNING_PRIVATE_KEY:?Configure TAURI_SIGNING_PRIVATE_KEY.}"
+            : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Configure TAURI_SIGNING_PRIVATE_KEY_PASSWORD.}"
+            export VITE_DESKTOP_UPDATER=1
+            config=(--config "$RUNNER_TEMP/typos-updater.json")
+          fi
+          npm run desktop:build -- --target x86_64-pc-windows-msvc --bundles nsis,msi "${config[@]}" -- --locked
       - uses: actions/upload-artifact@v7
         with:
           name: typos-windows-x64
           path: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi.sig
           if-no-files-found: error
           overwrite: true
 
@@ -52,6 +71,8 @@ jobs:
     name: macOS (Apple Silicon and Intel)
     if: github.event_name == 'push' || inputs.platform != 'windows'
     runs-on: macos-15
+    outputs:
+      updates: ${{ steps.build.outputs.updates }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,33 +88,56 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build universal macOS installer
+        id: build
         env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [[ -z "$APPLE_CERTIFICATE" && -z "$APPLE_CERTIFICATE_PASSWORD" && -z "$APPLE_ID" && -z "$APPLE_PASSWORD" && -z "$APPLE_TEAM_ID" ]]; then
+          config=()
+          updates=false
+          if [[ -z "$APPLE_CERTIFICATE" || -z "$APPLE_CERTIFICATE_PASSWORD" || -z "$APPLE_ID" || -z "$APPLE_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
             export APPLE_SIGNING_IDENTITY=-
-            echo "::notice::Building with an ad hoc signature. Gatekeeper may block the downloaded app."
-          elif [[ -z "$APPLE_CERTIFICATE" || -z "$APPLE_CERTIFICATE_PASSWORD" || -z "$APPLE_ID" || -z "$APPLE_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
-            echo "::error::Configure all five Apple signing and notarization secrets."
-            exit 1
+            echo "::notice::Building a manual Mac installer with an ad hoc signature. Gatekeeper may block the downloaded app."
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            : "${TAURI_SIGNING_PRIVATE_KEY:?Configure TAURI_SIGNING_PRIVATE_KEY.}"
+            : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Configure TAURI_SIGNING_PRIVATE_KEY_PASSWORD.}"
+            node scripts/desktopRelease.ts config "$RUNNER_TEMP/typos-updater.json"
+            export VITE_DESKTOP_UPDATER=1
+            config=(--config "$RUNNER_TEMP/typos-updater.json")
+            updates=true
           fi
-          npm run desktop:build -- --target universal-apple-darwin --bundles app,dmg -- --locked
+          if [[ "$updates" == false ]]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          npm run desktop:build -- --target universal-apple-darwin --bundles app,dmg "${config[@]}" -- --locked
+          echo "updates=$updates" >> "$GITHUB_OUTPUT"
       - name: Verify macOS installer
+        env:
+          MACOS_UPDATES: ${{ steps.build.outputs.updates }}
         run: |
           bundle=src-tauri/target/universal-apple-darwin/release/bundle
           app="$bundle/macos/TYPOS.app"
           lipo "$app/Contents/MacOS/typos" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
+          if [[ "$MACOS_UPDATES" == true ]]; then
+            codesign -dv "$app" 2>&1 | grep '^Authority=Developer ID Application:'
+            xcrun stapler validate "$app"
+          fi
           hdiutil verify "$bundle"/dmg/*.dmg
       - uses: actions/upload-artifact@v7
         with:
           name: typos-macos-universal
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
           if-no-files-found: error
           overwrite: true
 
@@ -103,19 +147,47 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: desktop-release-${{ github.ref }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
       - uses: actions/download-artifact@v8
         with:
           name: typos-windows-x64
-          path: installers
+          path: artifacts/windows
       - uses: actions/download-artifact@v8
         with:
           name: typos-macos-universal
-          path: macos-installer
-      - name: Publish desktop installers
+          path: artifacts/macos
+      - name: Verify update packages and prepare release assets
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          MACOS_UPDATES: ${{ needs.macos.outputs.updates }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes minisign
+          node scripts/desktopRelease.ts stage artifacts release-assets "$MACOS_UPDATES"
+      - name: Publish desktop release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          installers/nsis/*-setup.exe installers/msi/*.msi macos-installer/*.dmg
+        run: |
+          if [[ "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" != PUBLIC ]]; then
+            echo "::error::The desktop update feed requires a public repository."
+            exit 1
+          fi
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::This release has already been published."
+              exit 1
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --draft
+          fi
+          gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest

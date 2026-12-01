@@ -27,22 +27,12 @@ pics, pptx, pdf) and pin important things.
 
 ## Download
 
-Get the desktop installer from [GitHub Releases](https://github.com/DrNonsense44/typos/releases).
-On Windows x64, run the `-setup.exe` or `.msi`. On a Mac with Apple Silicon or
-Intel, open the universal `.dmg` and drag TYPOS to Applications.
+[Download TYPOS](https://github.com/DrNonsense44/typos/releases) from the **Assets** list on GitHub.
 
-To build a preview, open [Desktop installers](https://github.com/DrNonsense44/typos/actions/workflows/windows.yml)
-in GitHub Actions, select **Run workflow**, and choose `windows`, `macos`, or
-`both`. Download the installers from the run's **Artifacts**. Pushing a
-`v*` tag builds both platforms and publishes the installers to one release.
+- **Windows (64-bit)** — Download and run the `-setup.exe` installer. An `.msi` is also available.
+- **Mac (Apple Silicon or Intel)** — Open the `.dmg` and drag TYPOS into Applications.
 
-To enable macOS signing and notarization, set these GitHub Actions secrets:
-`APPLE_CERTIFICATE` (base64-encoded Developer ID Application certificate and
-private key in a `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`,
-`APPLE_PASSWORD` (app-specific password), and `APPLE_TEAM_ID`.
-With no signing secrets, the workflow uses an ad hoc signature and macOS may
-block the app at first launch.
-See [Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/).
+TYPOS for Windows installs updates when you open it. If you have an older version without automatic updates, run the latest installer once.
 
 ## Quick start
 
@@ -69,6 +59,8 @@ then run `npm run desktop`.
 | `npm run check`         | Type-check, lint, check formatting and run tests |
 | `npm run format`        | Format source files                              |
 | `npm run test:rust`     | Test the desktop backend                         |
+
+See [Desktop releases](docs/desktop-releases.md) for preview builds, signing, and publishing.
 
 ## Storage server
 

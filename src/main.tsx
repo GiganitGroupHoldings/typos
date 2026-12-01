@@ -11,6 +11,7 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { initAccent } from "@/app/accent"
 import { App } from "@/app/App"
+import { DesktopStartup } from "@/app/DesktopStartup"
 import { setupPwa } from "@/app/pwa"
 
 if (import.meta.env.DEV && new URLSearchParams(location.search).has("noanim")) {
@@ -35,8 +36,11 @@ if (typeof document.startViewTransition === "function") {
   }) as typeof document.startViewTransition
 }
 
-createRoot(document.getElementById("root")!).render(
+const app = (
   <StrictMode>
     <App />
-  </StrictMode>,
+  </StrictMode>
+)
+createRoot(document.getElementById("root")!).render(
+  isTauri() && import.meta.env.PROD && import.meta.env.VITE_DESKTOP_UPDATER === "1" ? <DesktopStartup>{app}</DesktopStartup> : app,
 )
