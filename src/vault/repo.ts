@@ -25,8 +25,10 @@ import {
   TOOLS_DIR,
   TRASH_DIR,
 } from "./format"
+import { readHomeFolders, type HomeFolder } from "./homeFolders"
 
 export interface VaultData {
+  homeFolders?: HomeFolder[]
   subjects: Subject[]
   notes: Note[]
   pins: Pin[]
@@ -39,7 +41,7 @@ const ICONS: SubjectIcon[] = SUBJECT_ICON_IDS
 const TOOL_ICONS: ToolIcon[] = ["grid", "chart", "ruler", "binary", "calculator", "function", "timer", "table"]
 
 export async function loadVault(a: VaultAdapter, { includeProjectSizes = true } = {}): Promise<VaultData> {
-  const data: VaultData = { subjects: [], notes: [], pins: [], tools: [], boards: [] }
+  const data: VaultData = { subjects: [], notes: [], pins: [], tools: [], boards: [], homeFolders: await readHomeFolders(a) }
   for await (const { dir, index } of subjectDirs(a)) data.subjects.push(await readSubject(a, dir, index))
   data.subjects = uniqueIds(data.subjects, (s) => s.dir)
   const idsByDir = new Map(data.subjects.map((s) => [s.dir, s.id]))

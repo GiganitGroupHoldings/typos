@@ -15,6 +15,7 @@ import { forgetPath, loadSavedPath, pickFolderPath, savePath, TauriAdapter } fro
 import { dirname, type VaultAdapter } from "@/storage/VaultAdapter"
 import type { Board, Note, Pin, Subject, SubjectInput, Tool, ToolIcon } from "@/types"
 import { extractExcerpt, extractTitle, sameBody } from "./format"
+import { writeHomeFolders, type HomeFolder } from "./homeFolders"
 import { mergeText } from "./mergeText"
 import * as repo from "./repo"
 
@@ -23,6 +24,8 @@ type Status = "loading" | "ready" | "needs-permission" | "error"
 type Undo = () => Promise<void>
 
 interface VaultState extends repo.VaultData {
+  saveHomeFolder: (folder: HomeFolder) => Promise<void>
+  removeHomeFolder: (id: string) => Promise<void>
   status: Status
   error?: string
   adapter: VaultAdapter | null
@@ -163,6 +166,29 @@ export const useVault = create<VaultState>()((set, get) => {
     pins: [],
     tools: [],
     boards: [],
+    homeFolders: [],
+
+    saveHomeFolder(folder) {
+      const adapter = need()
+      return enqueue("home-folders", async () => {
+        const previous = get().homeFolders ?? []
+        const folders = previous.map((item) =>
+          item.id === folder.id ? folder : { ...item, subjectIds: item.subjectIds.filter((id) => !folder.subjectIds.includes(id)) },
+        )
+        if (!previous.some((item) => item.id === folder.id)) folders.push(folder)
+        await writeHomeFolders(adapter, folders)
+        set({ homeFolders: folders })
+      })
+    },
+
+    removeHomeFolder(id) {
+      const adapter = need()
+      return enqueue("home-folders", async () => {
+        const folders = (get().homeFolders ?? []).filter((folder) => folder.id !== id)
+        await writeHomeFolders(adapter, folders)
+        set({ homeFolders: folders })
+      })
+    },
 
     init() {
       if (initRun && get().status !== "error") return initRun

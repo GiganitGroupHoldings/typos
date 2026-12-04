@@ -1,4 +1,4 @@
-import { ChevronRight, FileText, FolderOpen, LayoutDashboard, Pin } from "lucide-react"
+import { ChevronRight, FileText, Folder, FolderOpen, LayoutDashboard, Pin } from "lucide-react"
 import { AnimatePresence, LayoutGroup, motion } from "motion/react"
 import { useState } from "react"
 import { Link, useLocation, useParams, useSearchParams } from "react-router"
@@ -8,7 +8,9 @@ import { useNoteDrop } from "@/features/notes/noteDrag"
 import { dur, easeOut, spring } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { Subject, SubjectTab } from "@/types"
+import type { HomeFolder } from "@/vault/homeFolders"
 import { useBoardsOf, useNotesOf, usePinsOf, useSubjects, useToolsOf } from "@/vault/hooks"
+import { useVault } from "@/vault/store"
 import { tabOfPath } from "./tabs"
 import { SubjectBadge } from "./visuals"
 
@@ -148,8 +150,39 @@ function SubjectNode({
   )
 }
 
+function HomeFolderNode({ folder, children, active }: { folder: HomeFolder; children: React.ReactNode; active: boolean }) {
+  const [expanded, setExpanded] = useState<boolean>()
+  const [params] = useSearchParams()
+  const { pathname } = useLocation()
+  const selected = pathname === "/" && params.get("folder") === folder.id
+  const open = expanded ?? (active || selected)
+  return (
+    <li className="relative list-none">
+      <div className="relative flex items-center">
+        <SidebarMenuButton asChild isActive={selected} className="pr-12">
+          <Link to={`/?folder=${encodeURIComponent(folder.id)}`} onClick={() => setExpanded(true)} title={folder.name}>
+            <Folder className="size-5 shrink-0 text-muted-foreground" />
+            <span className="truncate font-medium">{folder.name}</span>
+          </Link>
+        </SidebarMenuButton>
+        <button
+          type="button"
+          aria-label={translate(open ? "Свернуть «{0}»" : "Развернуть «{0}»", folder.name)}
+          aria-expanded={open}
+          onClick={() => setExpanded(!open)}
+          className="absolute right-0 flex size-11 items-center justify-center rounded-lg hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+        >
+          <ChevronRight className={cn("size-5 transition-transform", open && "rotate-90")} />
+        </button>
+      </div>
+      {open && <ul className="ml-4 border-l border-sidebar-foreground/15 pl-2">{children}</ul>}
+    </li>
+  )
+}
+
 export function SubjectTree() {
   const subjects = useSubjects()
+  const homeFolders = useVault((s) => s.homeFolders)
   const { subjectId } = useParams()
   const byId = new Map(subjects.map((s) => [s.id, s]))
   const childrenByParent = new Map<string, Subject[]>()
@@ -164,8 +197,17 @@ export function SubjectTree() {
   return (
     <LayoutGroup>
       <SidebarMenu className="gap-0.5">
+        {homeFolders?.map((folder) => (
+          <HomeFolderNode key={folder.id} folder={folder} active={folder.subjectIds.some((id) => activeFolders.has(id))}>
+            {subjects
+              .filter((s) => !s.parentId && folder.subjectIds.includes(s.id))
+              .map((s) => (
+                <SubjectNode key={s.id} subject={s} childrenByParent={childrenByParent} activeFolders={activeFolders} />
+              ))}
+          </HomeFolderNode>
+        ))}
         {subjects
-          .filter((s) => !s.parentId)
+          .filter((s) => !s.parentId && !homeFolders?.some((folder) => folder.subjectIds.includes(s.id)))
           .map((s) => (
             <SubjectNode key={s.id} subject={s} childrenByParent={childrenByParent} activeFolders={activeFolders} />
           ))}

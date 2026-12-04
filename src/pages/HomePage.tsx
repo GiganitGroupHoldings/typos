@@ -1,17 +1,20 @@
-import { FolderPlus } from "lucide-react"
+import { ArrowLeft, FolderPlus, Pencil } from "lucide-react"
 import { motion } from "motion/react"
-import { type ReactNode } from "react"
-import { Link } from "react-router"
+import { useState, type ReactNode } from "react"
+import { Link, useSearchParams } from "react-router"
 import { translate, useLanguage } from "@/app/i18n"
+import { Button } from "@/components/ui/Button"
 import { LiquidButton } from "@/components/ui/LiquidButton"
 import { LensBox, useLiquidLens } from "@/components/ui/LiquidLens"
 import { CARD_LENS } from "@/components/ui/liquidLensOptions"
+import { HomeFolderCard, HomeFolderDialog } from "@/features/subjects/HomeFolder"
 import { openNewSubject } from "@/features/subjects/subjectDialog"
 import { SubjectBadge, subjectStyle } from "@/features/subjects/visuals"
 import { plural, relativeTime } from "@/lib/format"
 import { listItem, listParent, pageEnter } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { Subject } from "@/types"
+import type { HomeFolder } from "@/vault/homeFolders"
 import { useRecentNotes, useSubjects } from "@/vault/hooks"
 import { useVault } from "@/vault/store"
 
@@ -36,6 +39,14 @@ export function HomePage() {
   useLanguage()
   const subjects = useSubjects()
   const roots = subjects.filter((s) => !s.parentId)
+  const homeFolders = useVault((s) => s.homeFolders)
+  const [params, setParams] = useSearchParams()
+  const folder = homeFolders?.find((item) => item.id === params.get("folder"))
+  const [editing, setEditing] = useState<HomeFolder | null | undefined>()
+  const groupedIds = new Set(homeFolders?.flatMap((item) => item.subjectIds))
+  const visibleSubjects = folder
+    ? roots.filter((subject) => folder.subjectIds.includes(subject.id))
+    : roots.filter((subject) => !groupedIds.has(subject.id))
   const recent = useRecentNotes(5)
   const notes = useVault((s) => s.notes)
   const count = (xs: { subjectId: string }[], id: string) => xs.filter((x) => x.subjectId === id).length
@@ -45,10 +56,48 @@ export function HomePage() {
       {...pageEnter}
       className="mx-auto w-full max-w-5xl py-8 pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] md:px-10 md:py-10"
     >
-      <h1 className="text-[28px] leading-tight font-bold tracking-tight md:text-[32px]">{translate("Предметы")}</h1>
-      <p className="mt-1 text-[15px] text-muted-foreground">{plural(roots.length, ["предмет", "предмета", "предметов"])}</p>
+      {folder && (
+        <Button asChild variant="ghost" className="mb-4 -ml-3">
+          <Link to="/">
+            <ArrowLeft />
+            {translate("Предметы")}
+          </Link>
+        </Button>
+      )}
+      <header className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[28px] leading-tight font-bold tracking-tight wrap-anywhere md:text-[32px]">
+            {folder?.name ?? translate("Предметы")}
+          </h1>
+          <p className="mt-1 text-[15px] text-muted-foreground">
+            {plural(folder ? visibleSubjects.length : roots.length, ["предмет", "предмета", "предметов"])}
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => setEditing(folder ?? null)}>
+          {folder ? <Pencil /> : <FolderPlus />}
+          {translate(folder ? "Изменить папку" : "Большая папка")}
+        </Button>
+      </header>
+      {editing !== undefined && (
+        <HomeFolderDialog
+          folder={editing}
+          onClose={() => {
+            setEditing(undefined)
+            if (folder && !useVault.getState().homeFolders?.some((item) => item.id === folder.id)) setParams({})
+          }}
+        />
+      )}
+      {folder && !visibleSubjects.length && (
+        <div className="mt-8 rounded-3xl border border-dashed px-6 py-14 text-center">
+          <p className="text-[17px] font-semibold">{translate("Папка пуста")}</p>
+          <Button variant="outline" className="mt-4" onClick={() => setEditing(folder)}>
+            <FolderPlus />
+            {translate("Добавить папки")}
+          </Button>
+        </div>
+      )}
 
-      {!roots.length && (
+      {!folder && !roots.length && !homeFolders?.length && (
         <div className="mt-8 rounded-3xl border border-dashed px-6 py-14 text-center">
           <p className="text-[17px] font-semibold">{translate("Нет предметов")}</p>
           <LiquidButton size="xl" className="mt-6 rounded-full font-semibold" onClick={openNewSubject}>
@@ -63,7 +112,13 @@ export function HomePage() {
         animate="show"
         className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
-        {roots.map((s) => (
+        {!folder &&
+          homeFolders?.map((item) => (
+            <motion.li key={item.id} variants={listItem}>
+              <HomeFolderCard folder={item} subjects={roots.filter((subject) => item.subjectIds.includes(subject.id))} />
+            </motion.li>
+          ))}
+        {visibleSubjects.map((s) => (
           <motion.li key={s.id} variants={listItem}>
             <SubjectCard subject={s}>
               <SubjectBadge subject={s} size="lg" />
@@ -80,8 +135,8 @@ export function HomePage() {
         ))}
       </motion.ul>
 
-      {!!recent.length && <h2 className="mt-12 mb-3 text-[20px] font-semibold tracking-tight">{translate("Недавние")}</h2>}
-      {!!recent.length && (
+      {!folder && !!recent.length && <h2 className="mt-12 mb-3 text-[20px] font-semibold tracking-tight">{translate("Недавние")}</h2>}
+      {!folder && !!recent.length && (
         <LensBox lens={CARD_LENS} className="rounded-[var(--radius-surface)]">
           <motion.ul
             variants={listParent}

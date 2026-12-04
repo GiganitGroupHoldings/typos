@@ -34,6 +34,7 @@ import {
   useSubjects,
   useToolsOf,
 } from "@/vault/hooks"
+import { useVault } from "@/vault/store"
 
 const PINS_PREVIEW = 4
 const pageClass = "mx-auto w-full max-w-5xl py-8 pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] md:px-10 md:py-10"
@@ -45,6 +46,7 @@ export function SubjectHome() {
   const subject = useSubject(subjectId)
   const parent = useSubject(subject?.parentId)
   const root = useRootSubject(subjectId)
+  const homeFolder = useVault((s) => s.homeFolders?.find((folder) => folder.subjectIds.includes(root?.id ?? "")))
   const responsiveAccent = useUi((s) => s.responsiveAccent)
   const folders = useSubjects().filter((folder) => folder.parentId === subjectId)
   const notes = useNotesOf(subjectId)
@@ -96,6 +98,14 @@ export function SubjectHome() {
 
   return (
     <motion.div {...pageEnter} {...drop.handlers} style={subjectStyle(subject)} className={pageClass}>
+      {homeFolder && (
+        <Button asChild variant="ghost" className="mb-4 -ml-3">
+          <Link to={`/?folder=${encodeURIComponent(homeFolder.id)}`}>
+            <ArrowLeft />
+            {homeFolder.name}
+          </Link>
+        </Button>
+      )}
       <header className="flex flex-wrap items-center gap-3 md:gap-4">
         <SubjectBadge subject={subject} size="lg" />
         <div className="min-w-0 flex-1">
@@ -178,7 +188,7 @@ export function SubjectHome() {
           actions={[{ label: translate("Добавить"), icon: <FileUp />, onClick: () => openToolDialog({ subjectId: subject.id }) }]}
         >
           {tools.length ? (
-            <div className="flex flex-col items-start gap-3">
+            <div className="flex min-w-0 flex-col items-start gap-3">
               <ToolDock tools={tools} />
             </div>
           ) : (
@@ -322,7 +332,7 @@ function Tile({
 
       className={cn(
         lens.className,
-        "rounded-[var(--radius-surface)] p-4 outline-2 outline-transparent transition-[outline-color] duration-(--dur-slow) md:p-5",
+        "min-w-0 rounded-[var(--radius-surface)] p-4 outline-2 outline-transparent transition-[outline-color] duration-(--dur-slow) md:p-5",
         highlight && "outline-(--subject)/50",
         className,
       )}
