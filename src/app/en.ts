@@ -793,4 +793,24 @@ export const en: Readonly<Record<string, string>> = {
   "Предмет не найден": "Subject not found",
   "Конспект не найден": "Note not found",
   "Доска не найдена": "Board not found",
+
+  Папки: "Folders",
+  "Новая папка": "New folder",
+  "Изменить папку": "Edit folder",
+  "Название папки": "Folder name",
+  "Папка пуста": "This folder is empty",
+  "Добавить папки": "Add folders",
+  "Изменить состав папки": "Manage folders",
+  "Объединить с…": "Group with…",
+  "Удерживай папку и перетащи на другую, чтобы объединить.": "Hold a folder and drag it onto another to group them.",
+  "Не удалось объединить папки. Попробуй ещё раз.": "Could not group the folders. Try again.",
+  "Не удалось сохранить папку. Попробуй ещё раз.": "Could not save the folder. Try again.",
+  "Не удалось удалить папку. Попробуй ещё раз.": "Could not delete the folder. Try again.",
+  "Выбери папки, которые будут внутри. Остальные останутся на главном экране.":
+    "Choose the folders to include. The others will stay on the home screen.",
+  "При удалении папки её содержимое вернётся на главный экран.": "Deleting this folder returns its contents to the home screen.",
+  "Папка уже изменилась. Выбери её ещё раз.": "This folder has changed. Select it again.",
+  "Выбери другую папку для объединения.": "Choose another folder to group with.",
+  "Папка создана на главном экране. Попробуй добавить её в общую папку ещё раз.":
+    "The folder was created on the home screen. Try adding it to the group again.",
 }

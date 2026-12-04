@@ -18,7 +18,9 @@ export function NewSubjectDialog() {
   const open = useSubjectDialog((s) => s.open)
   const editId = useSubjectDialog((s) => s.editId)
   const parentId = useSubjectDialog((s) => s.parentId)
-  const setOpen = (v: boolean) => useSubjectDialog.getState().set(v, v ? editId : undefined, v ? parentId : undefined)
+  const homeFolderId = useSubjectDialog((s) => s.homeFolderId)
+  const setOpen = (v: boolean) =>
+    useSubjectDialog.getState().set(v, v ? editId : undefined, v ? parentId : undefined, v ? homeFolderId : undefined)
   const editing = useVault((s) => s.subjects.find((x) => x.id === editId))
   const isFolder = Boolean(parentId ?? editing?.parentId)
   const createSubject = useVault((s) => s.createSubject)
@@ -51,6 +53,15 @@ export function NewSubjectDialog() {
         setOpen(false)
       } else {
         const s = await createSubject({ name: name.trim(), color, customColor, icon }, parentId)
+        if (homeFolderId) {
+          try {
+            await useVault.getState().groupHomeFolders({ kind: "subject", id: s.id }, { kind: "group", id: homeFolderId }, "")
+          } catch (error) {
+            toast.error(translate("Папка создана на главном экране. Попробуй добавить её в общую папку ещё раз."), {
+              description: errorText(error),
+            })
+          }
+        }
         setOpen(false)
         if (!parentId) navigate(`/s/${s.id}`)
       }
@@ -76,7 +87,7 @@ export function NewSubjectDialog() {
         <form onSubmit={submit} className="contents">
           <DialogHeader>
             <DialogTitle>
-              {translate(isFolder ? (editing ? "Переименовать папку" : "Новая подпапка") : editing ? "Изменить предмет" : "Новый предмет")}
+              {translate(isFolder ? (editing ? "Переименовать папку" : "Новая подпапка") : editing ? "Изменить папку" : "Новая папка")}
             </DialogTitle>
           </DialogHeader>
 

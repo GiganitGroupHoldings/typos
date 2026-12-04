@@ -14,8 +14,8 @@ import { resetSyncState, SyncedAdapter } from "@/storage/syncedAdapter"
 import { forgetPath, loadSavedPath, pickFolderPath, savePath, TauriAdapter } from "@/storage/tauriAdapter"
 import { dirname, type VaultAdapter } from "@/storage/VaultAdapter"
 import type { Board, Note, Pin, Subject, SubjectInput, Tool, ToolIcon } from "@/types"
-import { extractExcerpt, extractTitle, sameBody } from "./format"
-import { writeHomeFolders, type HomeFolder } from "./homeFolders"
+import { extractExcerpt, extractTitle, genId, sameBody } from "./format"
+import { combineHomeFolders, writeHomeFolders, type HomeFolder, type HomeFolderItem } from "./homeFolders"
 import { mergeText } from "./mergeText"
 import * as repo from "./repo"
 
@@ -26,6 +26,7 @@ type Undo = () => Promise<void>
 interface VaultState extends repo.VaultData {
   saveHomeFolder: (folder: HomeFolder) => Promise<void>
   removeHomeFolder: (id: string) => Promise<void>
+  groupHomeFolders: (source: HomeFolderItem, target: HomeFolderItem, name: string) => Promise<HomeFolder>
   status: Status
   error?: string
   adapter: VaultAdapter | null
@@ -167,6 +168,16 @@ export const useVault = create<VaultState>()((set, get) => {
     tools: [],
     boards: [],
     homeFolders: [],
+
+    groupHomeFolders(source, target, name) {
+      const adapter = need()
+      return enqueue("home-folders", async () => {
+        const { folders, folder } = combineHomeFolders(get().homeFolders ?? [], get().subjects, source, target, { id: genId(), name })
+        await writeHomeFolders(adapter, folders)
+        set({ homeFolders: folders })
+        return folder
+      })
+    },
 
     saveHomeFolder(folder) {
       const adapter = need()

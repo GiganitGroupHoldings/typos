@@ -1,56 +1,15 @@
-import { Folder, MoreHorizontal } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link } from "react-router"
 import { toast } from "sonner"
 import { translate } from "@/app/i18n"
 import { Button } from "@/components/ui/Button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/Dialog"
 import { Input } from "@/components/ui/Input"
-import { useLiquidLens } from "@/components/ui/LiquidLens"
-import { CARD_LENS } from "@/components/ui/liquidLensOptions"
 import { errorText } from "@/lib/errors"
-import { plural } from "@/lib/format"
-import { cn } from "@/lib/utils"
-import type { Subject } from "@/types"
 import { genId } from "@/vault/format"
 import type { HomeFolder } from "@/vault/homeFolders"
 import { useSubjects } from "@/vault/hooks"
 import { useVault } from "@/vault/store"
-import { SubjectBadge, subjectStyle } from "./visuals"
-
-export function HomeFolderCard({ folder, subjects }: { folder: HomeFolder; subjects: Subject[] }) {
-  const lens = useLiquidLens(CARD_LENS)
-  return (
-    <Link
-      to={`/?folder=${encodeURIComponent(folder.id)}`}
-      data-ui-hover="card"
-      className={cn(
-        lens.className,
-        "group block h-full rounded-[var(--radius-surface)] p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] md:p-5",
-      )}
-    >
-      <div aria-hidden className="grid aspect-square grid-cols-2 grid-rows-2 gap-3 rounded-2xl border border-border/60 bg-muted/25 p-3">
-        {subjects.slice(0, 3).map((subject) => (
-          <div
-            key={subject.id}
-            style={subjectStyle(subject)}
-            className="flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl bg-(--subject)/10 p-2 text-(--subject)"
-          >
-            <Folder className="size-8 fill-current/20" strokeWidth={1.5} />
-            <span className="w-full truncate text-center text-[11px] font-medium">{subject.name}</span>
-          </div>
-        ))}
-        {subjects.length >= 4 && (
-          <div className="col-start-2 row-start-2 flex items-center justify-center rounded-xl bg-muted/50 text-muted-foreground">
-            <MoreHorizontal className="size-8" />
-          </div>
-        )}
-      </div>
-      <div className="mt-4 truncate text-[17px] font-semibold tracking-tight">{folder.name}</div>
-      <div className="mt-1 text-[13px] text-muted-foreground">{plural(subjects.length, ["папка", "папки", "папок"])}</div>
-    </Link>
-  )
-}
+import { SubjectBadge } from "./visuals"
 
 export function HomeFolderDialog({ folder, onClose }: { folder: HomeFolder | null; onClose: () => void }) {
   const subjects = useSubjects().filter((subject) => !subject.parentId)
@@ -98,7 +57,7 @@ export function HomeFolderDialog({ folder, onClose }: { folder: HomeFolder | nul
       <DialogContent aria-describedby="home-folder-hint" className="sm:max-w-md">
         <form onSubmit={submit} className="contents">
           <DialogHeader>
-            <DialogTitle>{translate(folder ? "Изменить большую папку" : "Новая большая папка")}</DialogTitle>
+            <DialogTitle>{translate(folder ? "Изменить папку" : "Новая папка")}</DialogTitle>
           </DialogHeader>
           <label className="space-y-2 text-sm font-medium">
             <span>{translate("Название")}</span>
@@ -138,9 +97,7 @@ export function HomeFolderDialog({ folder, onClose }: { folder: HomeFolder | nul
             {!subjects.length && <p className="p-3 text-sm text-muted-foreground">{translate("Нет предметов")}</p>}
           </div>
           {folder && (
-            <p className="text-xs text-muted-foreground">
-              {translate("При удалении большой папки её содержимое вернётся на главный экран.")}
-            </p>
+            <p className="text-xs text-muted-foreground">{translate("При удалении папки её содержимое вернётся на главный экран.")}</p>
           )}
           <DialogFooter>
             {folder && (

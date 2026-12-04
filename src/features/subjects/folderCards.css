@@ -1,0 +1,227 @@
+.folder-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  height: 228px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  border: 1px solid var(--border);
+  border-radius: 25px;
+  padding: 20px 16px 22px;
+  color: var(--foreground);
+  text-decoration: none;
+  user-select: none;
+  touch-action: pan-y;
+  transition:
+    border-color var(--dur-fast),
+    background-color var(--dur-fast),
+    transform var(--dur-base);
+}
+
+.folder-card:hover {
+  border-color: color-mix(in srgb, var(--foreground) 18%, transparent);
+  background-color: var(--accent);
+}
+
+.folder-card-visual {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  display: grid;
+  width: 132px;
+  height: 104px;
+  transform: translateX(-50%);
+  place-items: center;
+}
+
+.folder-card-badge {
+  width: 76px;
+  height: 76px;
+  border-radius: 22px;
+}
+
+.folder-card-badge svg {
+  width: 36px;
+  height: 36px;
+}
+
+.folder-card-preview {
+  display: grid;
+  width: 132px;
+  height: 104px;
+  grid-template-columns: repeat(2, 44px);
+  grid-template-rows: repeat(2, 35px);
+  align-content: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--muted) 15%, transparent);
+}
+
+.folder-card-mini {
+  width: 44px;
+  height: 35px;
+  border-radius: 10px;
+}
+
+.folder-card-mini svg {
+  width: 23px;
+  height: 23px;
+}
+
+.folder-card-empty {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  opacity: 0.35;
+}
+
+.folder-card-title {
+  display: flex;
+  width: 100%;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.55px;
+}
+
+.folder-card-bar {
+  display: flex;
+  width: 44px;
+  height: 4px;
+  flex-shrink: 0;
+  gap: 3px;
+}
+
+.folder-card-bar > span {
+  flex: 1;
+  border-radius: 10px;
+  background: var(--subject);
+}
+
+.folder-card-menu {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--muted-foreground);
+  place-items: center;
+}
+
+.folder-card-menu:hover {
+  background: var(--accent);
+}
+
+.folder-card-add {
+  justify-content: center;
+  gap: 16px;
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
+
+.folder-card-add > span:first-child {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  background: var(--accent);
+  place-items: center;
+}
+
+.folder-card-target {
+  transform: scale(1.025);
+  border-color: var(--highlight);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--highlight) 12%, transparent);
+}
+
+.folder-card-source {
+  transform: scale(0.97);
+  opacity: 0.18;
+}
+
+.folder-card-ghost {
+  pointer-events: none;
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  border-radius: 25px;
+  background: var(--card);
+  box-shadow: 0 24px 70px rgb(0 0 0 / 0.3);
+}
+
+@media (hover: hover) {
+  .folder-card-menu {
+    opacity: 0;
+  }
+  .group:hover .folder-card-menu,
+  .group:focus-within .folder-card-menu,
+  .folder-card-menu[data-state="open"] {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .folder-card {
+    height: 196px;
+    border-radius: 22px;
+    padding: 16px 10px 19px;
+  }
+  .folder-card-visual {
+    top: 21px;
+    width: 110px;
+    height: 88px;
+  }
+  .folder-card-badge {
+    width: 64px;
+    height: 64px;
+    border-radius: 19px;
+  }
+  .folder-card-badge svg {
+    width: 31px;
+    height: 31px;
+  }
+  .folder-card-preview {
+    width: 110px;
+    height: 88px;
+    grid-template-columns: repeat(2, 37px);
+    grid-template-rows: repeat(2, 29px);
+    gap: 6px;
+    border-radius: 19px;
+  }
+  .folder-card-mini {
+    width: 37px;
+    height: 29px;
+    border-radius: 8px;
+  }
+  .folder-card-mini svg {
+    width: 20px;
+    height: 20px;
+  }
+  .folder-card-title {
+    height: 42px;
+    margin-bottom: 10px;
+    font-size: 16px;
+    line-height: 21px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-card {
+    transition: none;
+  }
+  .folder-card-target,
+  .folder-card-source {
+    transform: none;
+  }
+}

@@ -91,11 +91,11 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel className="h-11 text-sm">{translate("Предметы")}</SidebarGroupLabel>
+          <SidebarGroupLabel className="h-11 text-sm">{translate("Папки")}</SidebarGroupLabel>
           <SidebarGroupAction
             className="top-2 right-2 size-11 [&>svg]:size-5"
-            title={translate("Новый предмет")}
-            aria-label={translate("Новый предмет")}
+            title={translate("Новая папка")}
+            aria-label={translate("Новая папка")}
             onClick={openNewSubject}
           >
             <Plus />
