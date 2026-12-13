@@ -51,6 +51,47 @@ async function openNote() {
   return (host.querySelector(".tiptap") as HTMLElement & { editor: Editor }).editor
 }
 
+function aiAnswer(content: string) {
+  return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] })
+}
+
+async function sendToChat(text: string) {
+  const area = document.querySelector<HTMLTextAreaElement>('[aria-label="Сообщение помощнику"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(area, text)
+    area.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => area.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })))
+}
+
+it("отдельный чат выполняет шуточную замену в конспекте и оставляет переписку открытой", async () => {
+  const editor = await openNote()
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(aiAnswer('{"kind":"edit","edits":[{"op":"replace_text","target":"note","find":"правок","text":"попы"}]}'))
+  await act(async () => document.querySelector<HTMLButtonElement>('.assistant-chat-trigger[aria-label="Чат с помощником"]')!.click())
+  await sendToChat("Замени правок на попы")
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(editor.getMarkdown()).toContain("Без попы")
+  expect(document.querySelector('[aria-label="Чат с помощником"].assistant-result')?.textContent).toContain("Конспект изменён.")
+  await act(async () => editor.commands.undo())
+  expect(editor.getMarkdown()).toContain("Без правок")
+})
+
+it("создаёт запрошенный HTML-виджет из чата без выделения текста", async () => {
+  const editor = await openNote()
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(aiAnswer('{"kind":"widget","target":"request","instruction":"Нарисуй синусоиду"}'))
+    .mockResolvedValueOnce(aiAnswer("<svg><title>Синусоида</title></svg>"))
+  await act(async () => document.querySelector<HTMLButtonElement>(".assistant-chat-trigger")!.click())
+  await sendToChat("Создай виджет с синусоидой")
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[1][1]?.body).toContain("Нарисуй синусоиду")
+  expect(editor.getMarkdown()).toContain("```html\n<svg><title>Синусоида</title></svg>")
+  expect(document.querySelector(".assistant-result")?.textContent).toContain("Виджет добавлен в конспект.")
+})
+
 it("открывает список шрифтов вне области прокрутки меню и применяет выбранный шрифт", async () => {
   await openNote()
   const initial = useUi.getState().noteFont

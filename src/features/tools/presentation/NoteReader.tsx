@@ -21,6 +21,7 @@ export function NoteReader({ note }: { note: Note }) {
         resolveImage: (src) => vaultFileUrl(joinPath(dirname(note.path), src)),
         diagrams: true,
         ascii: true,
+        widgets: true,
       }),
     [note.path],
   )

@@ -13,6 +13,21 @@ export interface AssistantView {
 
 export const CLOSED_ASSISTANT: AssistantView = { status: "closed", scope: "note", text: "", truncated: false, error: "" }
 
+export interface ChatTurn {
+  role: "user" | "assistant"
+  text: string
+  boardHref?: string
+}
+
+/** История чата живёт, пока открыт конспект, и не сохраняется в хранилище. */
+export interface AssistantChat {
+  messages: ChatTurn[]
+  busy: boolean
+  error: string
+}
+
+export const NEW_CHAT = (): AssistantChat => ({ messages: [], busy: false, error: "" })
+
 export type BoardAssistantStatus = "idle" | "loading" | "done" | "error"
 
 /** Окно помощника на доске: open отдельно от статуса, чтобы результат не терялся при закрытии. */

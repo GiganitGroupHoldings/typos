@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/react"
 import { GripVertical, Plus } from "lucide-react"
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { translate, useLanguage } from "@/app/i18n"
+import { marginAnchorId, marginGroupEnd } from "@/editor/margins/marginModel"
 import { foldingKey } from "./folding"
 import { blockPos, foldedBlocks, moveTarget, sectionRange } from "./sections"
 
@@ -37,6 +38,14 @@ interface DragState {
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches
 
+const onMargin = (el: HTMLElement) => el.hasAttribute("data-note-margin") && getComputedStyle(el).position === "absolute"
+
+function movingRange(doc: PMNode, index: number): [number, number] {
+  const [from, to] = sectionRange(doc, index)
+  const anchor = doc.maybeChild(index)
+  return [from, marginGroupEnd(doc, to, anchor && marginAnchorId(anchor))]
+}
+
 function itemAtPos(doc: PMNode, pos: number) {
   const node = doc.nodeAt(pos)
   if (!node || !ITEM_TYPES.has(node.type.name)) return null
@@ -69,7 +78,7 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
     const out: Target[] = []
     ;[...editor.view.dom.children].forEach((child, index) => {
       const el = child as HTMLElement
-      if (el.classList.contains("is-folded") || !el.offsetParent) return
+      if (el.classList.contains("is-folded") || !el.offsetParent || onMargin(el)) return
       out.push({ kind: "block", index, el })
       if (/^(UL|OL)$/.test(el.tagName))
         for (const li of el.querySelectorAll<HTMLElement>(":scope > li")) out.push({ kind: "item", el: li, pos: 0 })
@@ -123,7 +132,7 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
 
   const sourcesOf = (t: Target): HTMLElement[] => {
     if (t.kind === "item") return [t.el]
-    const [from, to] = sectionRange(editor.state.doc, t.index)
+    const [from, to] = movingRange(editor.state.doc, t.index)
     return [...editor.view.dom.children].slice(from, to) as HTMLElement[]
   }
 
@@ -134,11 +143,12 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
     const kids = [...editor.view.dom.children] as HTMLElement[]
     const { hidden } = foldedBlocks(doc, foldingKey.getState(editor.state) ?? new Set())
     const gaps: Gap[] = []
-    const range = t.kind === "block" ? sectionRange(doc, t.index) : null
+    const range = t.kind === "block" ? movingRange(doc, t.index) : null
     for (let i = 0; i <= kids.length; i++) {
       if (hidden.has(i)) continue
+      if (kids[i] && onMargin(kids[i])) continue
       if (range && moveTarget(range[0], range[1], i) === null) continue
-      const el = kids[i] ?? kids[kids.length - 1]
+      const el = kids[i] ?? kids.findLast((block) => !onMargin(block))
       if (!el) continue
       const r = el.getBoundingClientRect()
       gaps.push({ y: (i < kids.length ? r.top : r.bottom) - wr.top, left: 0, right: wr.width, index: i })
@@ -258,7 +268,7 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
     let tr = state.tr
     let insertedAt = -1
     if (t.kind === "block") {
-      const [from, to] = sectionRange(doc, t.index)
+      const [from, to] = movingRange(doc, t.index)
       const a = blockPos(doc, from)
       const b = blockPos(doc, to)
       const slice = doc.slice(a, b)

@@ -51,6 +51,14 @@ describe("заголовок и превью", () => {
     expect(extractExcerpt(b)).toBe("Ответ, маркер и подчёркнутое")
   })
 
+  it("служебные комментарии полей не становятся названием или превью", () => {
+    const b =
+      "<!-- typos:margin first123 anchor -->\n# Заголовок\n<!-- /typos:margin first123 -->\n\n" +
+      "<!-- typos:margin table123 left first123 arrow at=750,120 -->\n| Колонка |\n| --- |\n| Строка |\n<!-- /typos:margin table123 -->"
+    expect(extractTitle(b)).toBe("Заголовок")
+    expect(extractExcerpt(b)).toBe("Колонка Строка")
+  })
+
   it("LaTeX в превью — символами", () => {
     expect(extractExcerpt("# Т\n\nРазмер $m \\times n$, $A = (a_{ij})$, $\\frac{1}{\\det A}$, $\\lambda \\le 2$")).toBe(
       "Размер m × n, A = (aij), 1/det A, λ ≤ 2",

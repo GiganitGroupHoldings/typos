@@ -25,12 +25,23 @@ import {
 import { BlockHandle } from "@/editor/blocks/BlockHandle"
 import { Folding } from "@/editor/blocks/folding"
 import { NoteCanvas } from "@/editor/map/NoteCanvas"
+import { NoteMargins } from "@/editor/margins/NoteMargins"
 import { AiAssistant } from "@/features/ai/AiAssistant"
-import { CLOSED_ASSISTANT, type AssistantView } from "@/features/ai/assistantView"
+import { CLOSED_ASSISTANT, NEW_CHAT, type AssistantChat, type AssistantView } from "@/features/ai/assistantView"
 import { chat } from "@/features/ai/client"
 import { loadAiKey } from "@/features/ai/keyStore"
 import { generateNoteBoard } from "@/features/ai/noteBoard"
-import { AI_TEXT_LIMIT, summaryRequest, textRequest, type AiAction, type AiCommand, type SummaryScope } from "@/features/ai/prompts"
+import { noteChatRequest, parseNoteChatAnswer } from "@/features/ai/noteChat"
+import {
+  AI_TEXT_LIMIT,
+  parseWidgetAnswer,
+  summaryRequest,
+  textRequest,
+  widgetRequest,
+  type AiAction,
+  type AiCommand,
+  type SummaryScope,
+} from "@/features/ai/prompts"
 import { exportMarkdown } from "@/features/notes/exportMarkdown"
 import { ExportMarkdownButton } from "@/features/notes/ExportMarkdownButton"
 import { NoteFontsDialog } from "@/features/notes/NoteFontsDialog"
@@ -56,12 +67,14 @@ import { buildExtensions } from "./extensions"
 import { MathPopover, type MathEdit } from "./MathPopover"
 import { MobileEditorBar } from "./MobileEditorBar"
 import { NewSubnoteDialog } from "./NewSubnoteDialog"
+import { applyNoteChatEdits, assertChatSnapshot, chatNoteSnapshot, chatTargetRange } from "./noteChatEdits"
 import { applyProofEdits, proofEdits, proofMessages, proofSegments, type ProofEdit } from "./proofread"
 import { ProofreadDialog } from "./ProofreadDialog"
 import { SideToolbar } from "./SideToolbar"
 import { TableMenu } from "./TableMenu"
 import { htmlMathToNodes, looksLikeMarkdown, normalizeMarkdownMath } from "./texImport"
 import { useEditorLanguage } from "./useEditorLanguage"
+import { insertGeneratedWidget, widgetInsertPos } from "./widgets"
 
 const SAVE_DELAY = 500
 
@@ -109,6 +122,9 @@ export function NoteEditor({
   }, [])
   const assistantSeq = useRef(0)
   const aiRequest = useRef<AbortController | null>(null)
+  const [chatState, setChatState] = useState<AssistantChat>(NEW_CHAT)
+  const [chatOpen, setChatOpen] = useState(false)
+  const chatRequest = useRef<AbortController | null>(null)
   const [proof, setProof] = useState<{ doc: ProseMirrorNode; edits: ProofEdit[] } | null>(null)
 
   const conflict = useRef(false)
@@ -247,6 +263,8 @@ export function NoteEditor({
         resolveImage: (src) => vaultFileUrl(joinPath(noteDir.current, src)),
         diagrams: true,
         ascii: true,
+        widgets: true,
+        margins: true,
       }),
       Placeholder.configure({
         placeholder: ({ node }) =>
@@ -485,6 +503,7 @@ export function NoteEditor({
     () => () => {
       // Ответ, пришедший после закрытия конспекта, уже никому не нужен.
       assistantSeq.current++
+      chatRequest.current?.abort()
     },
     [],
   )
@@ -695,10 +714,171 @@ export function NoteEditor({
     }
   }
 
+  const runWidget = async () => {
+    const ed = editorRef.current
+    if (!ed?.isEditable || ed.isDestroyed || aiRequest.current) return
+    const { doc, selection } = ed.state
+    const text = doc.textBetween(selection.from, selection.to, "\n").trim()
+    if (isBlank(text)) return void toast.error(translate("Выдели текст, из которого нужен виджет"))
+    if (text.length > AI_TEXT_LIMIT) return void toast.error(translate("Слишком много текста для помощника. Выдели фрагмент покороче."))
+    const at = widgetInsertPos(doc, selection.from, selection.to)
+    if (at === null) return void toast.error(translate("Выдели текст, из которого нужен виджет"))
+    const controller = new AbortController()
+    aiRequest.current = controller
+    const clearPending = showAiPending(ed, { from: selection.from, to: selection.to })
+    const toastId = toast.loading(translate("Собираю виджет…"), {
+      cancel: { label: translate("Отмена"), onClick: () => controller.abort() },
+    })
+    try {
+      const key = await loadAiKey().catch(() => null)
+      controller.signal.throwIfAborted()
+      const { aiBaseUrl, aiModel } = useUi.getState()
+      const request = widgetRequest(text)
+      const answer = await chat({ baseUrl: aiBaseUrl, model: aiModel }, key ?? "", request.messages, {
+        ...request,
+        signal: controller.signal,
+        rejectTruncated: true,
+      })
+      if (controller.signal.aborted || ed.isDestroyed) {
+        toast.dismiss(toastId)
+        return
+      }
+      if (!ed.isEditable || !ed.state.doc.eq(doc)) throw new Error(translate("Текст изменился, пока помощник думал. Попробуй ещё раз."))
+      const html = parseWidgetAnswer(answer)
+      if (!html) throw new Error(translate("Модель вернула не HTML. Попробуй ещё раз или выбери модель попроще."))
+      finishWidget(ed, at, html, toastId)
+    } catch (e) {
+      if (controller.signal.aborted || ed.isDestroyed) toast.dismiss(toastId)
+      else toast.error(translate("Помощник не справился"), { id: toastId, description: errorText(e) })
+    } finally {
+      clearPending()
+      aiRequest.current = null
+    }
+  }
+
+  const finishWidget = (ed: Editor, at: number, html: string, toastId?: string | number) => {
+    if (!insertGeneratedWidget(ed, at, html)) throw new Error(translate("Не удалось вставить виджет. Попробуй ещё раз."))
+    requestAnimationFrame(() => {
+      if (ed.isDestroyed) return
+      ;(ed.view.nodeDOM(at) as HTMLElement | null)?.scrollIntoView?.({
+        behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        block: "center",
+      })
+    })
+    toast.success(translate("Виджет готов"), { id: toastId, action: aiUndoAction(ed) })
+  }
+
+  const closeChat = () => {
+    setChatOpen(false)
+    const request = chatRequest.current
+    if (!request) return
+    request.abort()
+    chatRequest.current = null
+    if (aiRequest.current === request) aiRequest.current = null
+    setChatState((current) => ({ ...current, busy: false }))
+  }
+
+  const toggleChat = () => {
+    if (chatOpen) return closeChat()
+    closeAssistant()
+    setChatOpen(true)
+  }
+
+  const sendChat = async (text: string) => {
+    const ed = editorRef.current
+    if (!ed || ed.isDestroyed || !chatOpen || chatRequest.current) return
+    if (aiRequest.current) {
+      setChatState((current) => ({ ...current, error: translate("Помощник уже выполняет другую команду. Дождись её или отмени.") }))
+      return
+    }
+    const adapter = useVault.getState().adapter
+    const snapshot = chatNoteSnapshot(ed, note.title)
+    const history = chatState.messages
+    setChatState((current) => ({ ...current, messages: [...current.messages, { role: "user", text }], busy: true, error: "" }))
+    const controller = new AbortController()
+    chatRequest.current = controller
+    aiRequest.current = controller
+    const { signal } = controller
+    const verify = () => {
+      signal.throwIfAborted()
+      assertChatSnapshot(ed, snapshot)
+      if (useVault.getState().adapter !== adapter) throw new Error(translate("Открой конспект и попробуй ещё раз"))
+    }
+    try {
+      const key = (await loadAiKey().catch(() => null)) ?? ""
+      signal.throwIfAborted()
+      const { aiBaseUrl, aiModel } = useUi.getState()
+      const config = { baseUrl: aiBaseUrl, model: aiModel }
+      const request = noteChatRequest(snapshot.context, [
+        ...history.map(({ role, text: body }) => ({ role, content: body })),
+        { role: "user", content: text },
+      ])
+      const answer = parseNoteChatAnswer(await chat(config, key, request.messages, { ...request, signal, rejectTruncated: true }))
+      if (signal.aborted || ed.isDestroyed) return
+
+      let reply: string
+      let boardHref: string | undefined
+      if (answer.kind === "reply") reply = answer.text
+      else if (answer.kind === "edit") {
+        verify()
+        const changed = applyNoteChatEdits(ed, snapshot, answer.edits)
+        reply = translate(changed ? "Конспект изменён." : "Конспект уже выглядит так. Ничего не изменилось.")
+        if (changed) toast.success(reply, { action: aiUndoAction(ed) })
+      } else {
+        verify()
+        const range = answer.target === "request" ? null : chatTargetRange(snapshot, answer.target)
+        if (answer.kind === "widget") {
+          const source = range ? snapshot.doc.textBetween(range.from, range.to, "\n").slice(0, AI_TEXT_LIMIT) : ""
+          const spec = widgetRequest(source, answer.instruction || text)
+          const result = await chat(config, key, spec.messages, { ...spec, signal, rejectTruncated: true })
+          verify()
+          const html = parseWidgetAnswer(result)
+          if (!html) throw new Error(translate("Модель вернула не HTML. Попробуй ещё раз или выбери модель попроще."))
+          const end = snapshot.doc.content.size
+          const at = !range || answer.target === "note" ? end : (widgetInsertPos(snapshot.doc, range.from, range.to) ?? end)
+          finishWidget(ed, at, html)
+          reply = translate("Виджет добавлен в конспект.")
+        } else {
+          const parts = range ? noteBoardParts(snapshot.doc, range.from, range.to) : []
+          const title = (answer.title || note.title || translate("Новая доска")).slice(0, 100)
+          const { data, fallback } = await generateNoteBoard(
+            config,
+            key,
+            title,
+            parts,
+            { subjectId: note.subjectId, noteId: id },
+            () => {},
+            signal,
+            answer.instruction || (!parts.length ? text : undefined),
+          )
+          verify()
+          flush()
+          const board = await useVault.getState().createBoard(note.subjectId, title, data)
+          if (signal.aborted || ed.isDestroyed || useVault.getState().adapter !== adapter) return
+          boardHref = `/s/${note.subjectId}/b/${board.id}`
+          reply = translate(fallback ? "Доска собрана из фрагментов конспекта." : "Доска создана")
+        }
+      }
+      setChatState((current) => ({
+        ...current,
+        messages: [...current.messages, { role: "assistant", text: reply, boardHref }],
+        busy: false,
+      }))
+    } catch (e) {
+      if (signal.aborted || ed.isDestroyed) return
+      setChatState((current) => ({ ...current, busy: false, error: errorText(e) }))
+    } finally {
+      if (chatRequest.current === controller) chatRequest.current = null
+      if (aiRequest.current === controller) aiRequest.current = null
+    }
+  }
+
   const runAiCommand = (command: AiCommand, scope: SummaryScope = "selection") => {
+    closeChat()
     if (command === "summary") void runSummary(scope)
     else if (command === "proofread") void runProofread(scope)
     else if (command === "board") void runNoteBoard(scope)
+    else if (command === "widget") void runWidget()
     else void runAi(command, scope)
   }
 
@@ -830,19 +1010,22 @@ export function NoteEditor({
         </div>
       </div>
 
-      <div
-        className="note-prose mx-auto w-full pt-6 pb-44 pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] transition-colors duration-(--dur-slow) md:pt-8 md:pr-20 md:pb-32 md:pl-6 lg:px-6"
-        data-font={font}
-        style={{ "--note-scale": noteScale(noteSize), "--note-font": customFonts.family } as CSSProperties}
-      >
-        <p className="mb-5 text-center text-[13px] text-muted-foreground">
-          {note.created === note.updated ? translate("Новый конспект") : translate("Изменено {0}", relativeTime(note.updated))}
-        </p>
+      <div className="note-margin-workspace">
+        <div
+          className="note-prose mx-auto w-full pt-6 pb-44 pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] transition-colors duration-(--dur-slow) md:pt-8 md:pr-20 md:pb-32 md:pl-6 lg:px-6"
+          data-font={font}
+          style={{ "--note-scale": noteScale(noteSize), "--note-font": customFonts.family } as CSSProperties}
+        >
+          <p className="mb-5 text-center text-[13px] text-muted-foreground">
+            {note.created === note.updated ? translate("Новый конспект") : translate("Изменено {0}", relativeTime(note.updated))}
+          </p>
 
-        <div className="relative">
-          <EditorContent editor={editor} />
-          {editor && <BlockHandle editor={editor} disabled={mapMode} />}
-          {editor && <NoteCanvas key={note.id} editor={editor} noteId={note.id} />}
+          <div className="relative">
+            <EditorContent editor={editor} />
+            {editor && <BlockHandle editor={editor} disabled={mapMode} />}
+            {editor && <NoteCanvas key={note.id} editor={editor} noteId={note.id} />}
+            {editor && <NoteMargins editor={editor} disabled={mapMode} />}
+          </div>
         </div>
       </div>
 
@@ -854,9 +1037,13 @@ export function NoteEditor({
         <AiAssistant
           container={assistantContainer}
           view={assistant}
+          chat={chatOpen ? chatState : null}
+          onChatToggle={toggleChat}
+          onChatClose={closeChat}
           onTool={(command) => runAiCommand(command, "note")}
           onClose={closeAssistant}
           onRetry={() => void runSummary(assistant.scope)}
+          onChatSend={(text) => void sendChat(text)}
         />
       )}
     </div>

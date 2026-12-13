@@ -5,7 +5,18 @@ import { registerSW } from "virtual:pwa-register"
 import { translate } from "@/app/i18n"
 
 export function setupPwa() {
-  if (!("serviceWorker" in navigator) || import.meta.env.DEV || isTauri()) return
+  if (!("serviceWorker" in navigator) || isTauri()) return
+  if (import.meta.env.DEV) {
+    // После жёсткой перезагрузки убираем только worker preview, не трогая хранилище конспектов.
+    void navigator.serviceWorker
+      .getRegistration()
+      .then((registration) => {
+        const previewUrl = new URL("/sw.js", location.origin).href
+        if (registration?.active?.scriptURL === previewUrl) return registration.unregister()
+      })
+      .catch(() => undefined)
+    return
+  }
   const update = registerSW({
     onNeedRefresh() {
       toast(translate("Доступна новая версия"), {

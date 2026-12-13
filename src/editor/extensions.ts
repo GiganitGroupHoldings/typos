@@ -10,6 +10,7 @@ import StarterKit from "@tiptap/starter-kit"
 import { translate } from "@/app/i18n"
 import { ColorHighlight, LastColor, TextColor } from "./colors"
 import { DiagramCodeBlock } from "./diagrams"
+import { MarginDocument, MarginMetadata } from "./margins/marginModel"
 
 export const katexOptions = { throwOnError: false, strict: "ignore" as const }
 
@@ -91,6 +92,8 @@ export interface ExtensionOptions {
 
   diagrams?: boolean
   ascii?: boolean
+  widgets?: boolean
+  margins?: boolean
 }
 
 const VaultImage = Image.extend<{ resolve?: ExtensionOptions["resolveImage"] } & Record<string, unknown>>({
@@ -119,14 +122,25 @@ const VaultImage = Image.extend<{ resolve?: ExtensionOptions["resolveImage"] } &
   },
 })
 
-export function buildExtensions({ onMathClick, onBlockMathCreated, resolveImage, diagrams = false, ascii = false }: ExtensionOptions = {}) {
+export function buildExtensions({
+  onMathClick,
+  onBlockMathCreated,
+  resolveImage,
+  diagrams = false,
+  ascii = false,
+  widgets = false,
+  margins = false,
+}: ExtensionOptions = {}) {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
       link: { openOnClick: false, autolink: true },
       codeBlock: false,
+      document: false,
     }),
-    DiagramCodeBlock.configure({ diagrams, ascii }),
+    DiagramCodeBlock.configure({ diagrams, ascii, widgets }),
+    MarginDocument,
+    MarginMetadata.configure({ layout: margins }),
     TaskList,
     TaskItem.configure({ nested: true }),
 

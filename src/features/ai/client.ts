@@ -11,7 +11,7 @@ export interface ChatMessage {
 }
 
 const TIMEOUT_MS = 10_000
-const CHAT_TIMEOUT_MS = 60_000
+const CHAT_TIMEOUT_MS = 120_000
 
 /** Возвращает адрес без хвостовых слэшей или null, если это не http(s)-адрес без учётных данных. */
 export function normalizeBaseUrl(raw: string): string | null {
@@ -110,7 +110,7 @@ export async function chat(config: AiConfig, key: string, messages: ChatMessage[
     })
   } catch {
     options.signal?.throwIfAborted()
-    if (controller.signal.aborted) throw new Error("Сервер не ответил за 60 секунд. Проверь адрес и интернет и попробуй ещё раз.")
+    if (controller.signal.aborted) throw new Error("Сервер не ответил за 120 секунд. Проверь адрес и интернет и попробуй ещё раз.")
     throw new Error("Не удалось связаться с сервером. Проверь адрес и интернет. Для Ollama разреши CORS: OLLAMA_ORIGINS.")
   } finally {
     clearTimeout(timer)

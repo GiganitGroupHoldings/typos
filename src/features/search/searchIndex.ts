@@ -1,6 +1,7 @@
 import MiniSearch from "minisearch"
 import { boardText } from "@/features/boards/model"
 import type { Board, Note, Pin, Subject, Tool } from "@/types"
+import { stripNoteMarginComments } from "@/vault/format"
 
 export type HitKind = "note" | "pin" | "tool" | "board" | "subject"
 
@@ -23,7 +24,7 @@ export const normalize = (s: string) => s.toLowerCase().replaceAll("ё", "е")
 const tokenize = (s: string) => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 
 export function plainText(md: string): string {
-  return md
+  return stripNoteMarginComments(md)
     .replace(/<\/?(span|mark|u|s|b|i|em|strong|sub|sup)\b[^>]*>/gi, "")
     .replace(/==([^=]+)==/g, "$1")
     .replace(/\+\+([^+]+)\+\+/g, "$1")

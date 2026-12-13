@@ -1,18 +1,35 @@
 import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig } from "vite"
+import { defineConfig, type Plugin } from "vite"
 import { VitePWA } from "vite-plugin-pwa"
 
 const local = (dir: string) => `${path.resolve(import.meta.dirname, dir)}/**`
 
 const tauri = !!process.env.TAURI_ENV_PLATFORM
 
+const retirePreviewWorker: Plugin = {
+  name: "typos:retire-preview-worker",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (req.url?.split("?", 1)[0] !== "/sw.js") return next()
+      // Если dev запущен на порту preview, старый PWA иначе продолжает отдавать закэшированную сборку.
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8")
+      res.setHeader("Cache-Control", "no-store")
+      res.end(`self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim().then(() => self.registration.unregister()));
+});`)
+    })
+  },
+}
+
 export default defineConfig({
   clearScreen: !tauri,
   plugins: [
     react(),
     tailwindcss(),
+    retirePreviewWorker,
 
     VitePWA({
       registerType: "prompt",

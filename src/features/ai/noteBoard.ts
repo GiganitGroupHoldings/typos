@@ -93,8 +93,13 @@ export async function generateNoteBoard(
   ref: BoardNoteRef,
   onProgress: (message: string) => void,
   signal: AbortSignal,
+  instruction?: string,
 ): Promise<{ data: BoardData; fallback: boolean }> {
   signal.throwIfAborted()
+  const fromRequest = !parts.length && !!instruction
+  const planPrompt = fromRequest
+    ? `${PLAN_PROMPT}\nМатериала конспекта нет: построй содержательную доску по теме и пожеланиям автора из поля instruction. Развивай тему в несколько связанных карточек; source указывай null, status — "ready".`
+    : `${PLAN_PROMPT}${instruction ? "\nПоле instruction — задача автора доски. Учитывай его пожелания к содержанию и структуре." : ""}`
   const tables = sourceTables(parts)
   const prose = parts.filter((part) => !part.table)
   const appendix = prose.filter((part, index) => {
@@ -114,7 +119,7 @@ export async function generateNoteBoard(
   const readPlan = (raw: Record<string, unknown> | undefined) => {
     if (!raw || raw.status === "insufficient") return
     const plan = parsePlan(raw)
-    if (plan?.cards.every(({ source, group }) => proseIds.has(source) && (group === -1 || plan.groups[group]))) return plan
+    if (plan?.cards.every(({ source, group }) => (fromRequest || proseIds.has(source)) && (group === -1 || plan.groups[group]))) return plan
   }
   const ask = async (messages: ChatMessage[], maxTokens: number) => {
     try {
@@ -129,7 +134,7 @@ export async function generateNoteBoard(
 
   onProgress(translate("Собираю доску…"))
   const hasSmallAppendix = appendix.length <= 1 && (appendix[0]?.text.length ?? 0) <= 600
-  if (tables.length && (!config.model.trim() || (!tableInput.length && hasSmallAppendix))) {
+  if (tables.length && (!config.model.trim() || (!instruction && !tableInput.length && hasSmallAppendix))) {
     return { data: await layoutTableBoard(title, tables, new Map(), undefined, appendix, ref), fallback: false }
   }
 
@@ -163,14 +168,14 @@ export async function generateNoteBoard(
       }
     }
     onProgress(translate("Собираю доску…"))
-    const request = { title, parts: input, tables: tableInput }
-    raw = await ask(jsonMessages(PLAN_PROMPT, request), 6500)
+    const request = { title, parts: input, tables: tableInput, ...(instruction ? { instruction } : {}) }
+    raw = await ask(jsonMessages(planPrompt, request), 6500)
     plan = readPlan(raw)
     if (!tables.length && raw?.status !== "insufficient" && (!plan || plan.cards.length < 2)) {
       onProgress(translate("Упрощаю схему…"))
       raw = await ask(
         jsonMessages(
-          `${PLAN_PROMPT}\nПредыдущий ответ не дал пригодного плана. Верни JSON по указанной схеме, с отдельной карточкой для каждой найденной мысли.`,
+          `${planPrompt}\nПредыдущий ответ не дал пригодного плана. Верни JSON по указанной схеме, с отдельной карточкой для каждой мысли.`,
           request,
         ),
         6500,

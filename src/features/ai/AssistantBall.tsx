@@ -1,8 +1,9 @@
-import { Sparkles, X, type LucideIcon } from "lucide-react"
+import { MessagesSquare, Sparkles, X, type LucideIcon } from "lucide-react"
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { translate, useLanguage } from "@/app/i18n"
 import { useVisualViewport } from "@/hooks/useVisualViewport"
+import { fanAngle, noteFanRadius } from "./fanGeometry"
 import { NebulaDrop } from "./NebulaDrop"
 
 export interface AssistantTool {
@@ -14,8 +15,13 @@ export interface AssistantTool {
   caption?: string
 }
 
-function fanAngle(index: number, total: number) {
-  return total === 1 ? 52 : (index / (total - 1)) * 90
+interface CompanionChat {
+  open: boolean
+  title: string
+  subtitle: string
+  onToggle: () => void
+  onClose: () => void
+  children: ReactNode
 }
 
 const compactViewport = "(max-height: 380px), (max-width: 290px), (max-width: 767px) and (max-height: 435px)"
@@ -31,6 +37,7 @@ export function AssistantBall({
   subtitle,
   toolScope,
   tools,
+  chat,
   children,
 }: {
   placement?: "note"
@@ -42,12 +49,17 @@ export function AssistantBall({
   subtitle: ReactNode
   toolScope: string
   tools: AssistantTool[]
+  chat?: CompanionChat
   children: ReactNode
 }) {
   useLanguage()
   const [expanded, setExpanded] = useState(false)
   const keyboard = useVisualViewport()
-  const compactQuery = placement === "note" ? `${compactViewport}, (hover: none)` : compactViewport
+  const radius = placement === "note" ? noteFanRadius(tools.length) : 0
+  const minWidth = Math.max(460, radius + 220)
+  const minHeight = Math.max(360, radius + 84)
+  const compactQuery =
+    placement === "note" ? `${compactViewport}, (hover: none), (max-width: ${minWidth}px), (max-height: ${minHeight}px)` : compactViewport
   const watchSpace = useCallback(
     (notify: () => void) => {
       const media = window.matchMedia?.(compactQuery)
@@ -64,15 +76,20 @@ export function AssistantBall({
   const compact = useSyncExternalStore(
     watchSpace,
     () =>
-      Boolean(window.matchMedia?.(compactQuery).matches || (container && (container.clientWidth < 460 || container.clientHeight < 360))),
+      Boolean(
+        window.matchMedia?.(compactQuery).matches ||
+        (container && (container.clientWidth < minWidth || container.clientHeight < minHeight)),
+      ),
     () => false,
   )
   const id = useId()
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const chatTrigger = useRef<HTMLButtonElement>(null)
   const fan = useRef<HTMLUListElement>(null)
   const focusFirstTool = useRef(false)
-  const showFan = expanded && !open
+  const chatting = chat?.open === true
+  const showFan = expanded && !open && !chatting
 
   useEffect(() => {
     if (!showFan) return
@@ -88,8 +105,13 @@ export function AssistantBall({
 
   const close = () => {
     setExpanded(false)
-    if (open) onClose()
-    trigger.current?.focus({ preventScroll: true })
+    if (chatting) {
+      chat?.onClose()
+      chatTrigger.current?.focus({ preventScroll: true })
+    } else {
+      if (open) onClose()
+      trigger.current?.focus({ preventScroll: true })
+    }
   }
 
   return createPortal(
@@ -99,7 +121,7 @@ export function AssistantBall({
       data-placement={placement}
       data-compact-fan={compact || keyboard > 0 || undefined}
       data-fan-open={showFan || undefined}
-      style={{ "--assistant-keyboard": `${keyboard}px` } as CSSProperties}
+      style={{ "--assistant-keyboard": `${keyboard}px`, "--note-fan-radius": radius ? `${radius}px` : undefined } as CSSProperties}
       // Портал остаётся React-ребёнком доски и не должен запускать её жесты.
       onPointerDown={(e) => e.stopPropagation()}
       onPointerMove={(e) => e.stopPropagation()}
@@ -108,7 +130,7 @@ export function AssistantBall({
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (e.key === "Escape" && (showFan || open)) {
+        if (e.key === "Escape" && (showFan || open || chatting)) {
           e.preventDefault()
           close()
         }
@@ -129,6 +151,7 @@ export function AssistantBall({
         onClick={(event) => {
           focusFirstTool.current = event.detail === 0
           if (open) onClose()
+          if (chatting) chat?.onClose()
           setExpanded(!showFan)
         }}
       >
@@ -143,6 +166,23 @@ export function AssistantBall({
           </>
         )}
       </button>
+      {chat && (
+        <button
+          ref={chatTrigger}
+          type="button"
+          className="assistant-chat-trigger glass"
+          aria-label={chat.title}
+          title={chat.title}
+          aria-expanded={chatting}
+          aria-controls={`${id}-chat`}
+          onClick={() => {
+            setExpanded(false)
+            chat.onToggle()
+          }}
+        >
+          <MessagesSquare size={19} aria-hidden="true" />
+        </button>
+      )}
       <ul ref={fan} id={`${id}-tools`} aria-label={toolScope} aria-hidden={!showFan} inert={!showFan} className="assistant-fan">
         {tools.map(({ id: toolId, label: toolLabel, caption, icon: Icon, disabled, run }, index) => {
           const angle = fanAngle(index, tools.length)
@@ -183,15 +223,15 @@ export function AssistantBall({
           )
         })}
       </ul>
-      {open && (
-        <section id={id} aria-label={title} className="assistant-result glass">
+      {(open || chatting) && (
+        <section id={chatting ? `${id}-chat` : id} aria-label={chatting ? chat?.title : title} className="assistant-result glass">
           <header className="flex items-start gap-2 px-3.5 pt-3 pb-2">
             <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-highlight/15">
               <Sparkles className="size-3.5 text-highlight" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] leading-tight font-semibold">{title}</p>
-              <p className="truncate text-[11.5px] text-muted-foreground">{subtitle}</p>
+              <p className="text-[13px] leading-tight font-semibold">{chatting ? chat?.title : title}</p>
+              <p className="text-[11.5px] text-muted-foreground">{chatting ? chat?.subtitle : subtitle}</p>
             </div>
             <button
               type="button"
@@ -203,7 +243,7 @@ export function AssistantBall({
             </button>
           </header>
           <div aria-live="polite" className="thin-scrollbar min-h-0 overflow-y-auto px-3.5 pb-3">
-            {children}
+            {chatting ? chat?.children : children}
           </div>
         </section>
       )}

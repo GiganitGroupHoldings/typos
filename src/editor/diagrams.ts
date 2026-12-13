@@ -4,6 +4,8 @@ import { translate } from "@/app/i18n"
 import { asciiNodeView } from "@/editor/ascii"
 import { mapSlots } from "@/editor/map/slots"
 import { codeHash } from "@/editor/map/types"
+import { marginPlacement } from "@/editor/margins/marginModel"
+import { widgetNodeView } from "@/editor/widgets"
 
 type MermaidApi = typeof import("mermaid").default
 let loading: Promise<MermaidApi> | null = null
@@ -78,20 +80,27 @@ function fit(view: HTMLElement) {
 export interface DiagramCodeBlockOptions extends CodeBlockOptions {
   diagrams: boolean
   ascii: boolean
+  widgets: boolean
 }
 
 export const DiagramCodeBlock = CodeBlock.extend<DiagramCodeBlockOptions>({
   addOptions() {
-    return { ...this.parent!(), diagrams: false, ascii: false }
+    return { ...this.parent!(), diagrams: false, ascii: false, widgets: false }
+  },
+
+  addAttributes() {
+    return { ...this.parent?.(), widgetEntrance: { default: null, rendered: false } }
   },
 
   addNodeView() {
-    if (!this.options.diagrams && !this.options.ascii) return null
+    if (!this.options.diagrams && !this.options.ascii && !this.options.widgets) return null
     const prefix = this.options.languageClassPrefix ?? "language-"
     return ({ node, editor, getPos }) => {
       const lang = node.attrs.language as string | null
 
       if (lang === "ascii" && this.options.ascii) return asciiNodeView({ node, editor, getPos, prefix })
+
+      if (lang === "html" && this.options.widgets) return widgetNodeView({ node, editor, getPos, prefix })
 
       if (lang !== "mermaid") {
         const pre = document.createElement("pre")
@@ -128,7 +137,7 @@ export const DiagramCodeBlock = CodeBlock.extend<DiagramCodeBlockOptions>({
 
       const applySlot = () => {
         const hash = codeHash(current.textContent)
-        const h = mapSlots.height(hash)
+        const h = marginPlacement(current) ? undefined : mapSlots.height(hash)
         dom.dataset.mapHash = hash
         mapped = h !== undefined
         dom.toggleAttribute("data-mapped", mapped)
@@ -216,12 +225,13 @@ export const DiagramCodeBlock = CodeBlock.extend<DiagramCodeBlockOptions>({
         update(n: PMNode) {
           if (n.type !== current.type || n.attrs.language !== "mermaid") return false
           const changed = n.textContent !== current.textContent
+          const moved = !!marginPlacement(n) !== !!marginPlacement(current)
           current = n
           if (changed) {
             stale = true
             clearTimeout(timer)
             timer = window.setTimeout(applySlot, 350)
-          }
+          } else if (moved) applySlot()
           return true
         },
 

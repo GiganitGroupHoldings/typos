@@ -156,6 +156,7 @@ export function SideToolbar({
       role="toolbar"
       aria-label={translate("Форматирование")}
       aria-orientation="vertical"
+      data-note-formatting=""
       initial={false}
       animate={{
         x: pinsOpen ? -356 : 0,

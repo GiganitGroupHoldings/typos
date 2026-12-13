@@ -144,10 +144,20 @@ const stripInline = (s: string) =>
     .replace(/\s+/g, " ")
     .trim()
 
+export const NOTE_MARGIN_OPEN =
+  /^<!-- typos:margin ([a-z0-9]{8}) (anchor|(?:left|right) (?:[a-z0-9]{8}|-)(?: arrow)?(?: at=\d{1,4},\d{1,7})?) -->[ \t]*$/
+
+const NOTE_MARGIN_COMMENT = new RegExp(`${NOTE_MARGIN_OPEN.source}|^<!-- /typos:margin [a-z0-9]{8} -->[ \\t]*$`, "gm")
+
+/** Служебные комментарии полей не должны попадать в заголовок, превью и поиск. */
+export function stripNoteMarginComments(markdown: string): string {
+  return markdown.replace(NOTE_MARGIN_COMMENT, "")
+}
+
 function textLines(body: string): string[] {
   const out: string[] = []
   let fence: string | null = null
-  for (const raw of body.split("\n")) {
+  for (const raw of stripNoteMarginComments(body).split("\n")) {
     const line = raw.trim()
     if (fence) {
       if (line.startsWith(fence)) fence = null

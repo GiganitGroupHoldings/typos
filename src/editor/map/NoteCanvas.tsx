@@ -26,7 +26,8 @@ type Selection = { kind: "node" | "edge"; id: string } | null
 function mermaidBlocks(editor: Editor) {
   const out: { hash: string; code: string }[] = []
   editor.state.doc.forEach((n) => {
-    if (n.type.name === "codeBlock" && n.attrs.language === "mermaid") out.push({ hash: codeHash(n.textContent), code: n.textContent })
+    if (n.type.name === "codeBlock" && n.attrs.language === "mermaid" && !n.attrs.marginSide)
+      out.push({ hash: codeHash(n.textContent), code: n.textContent })
   })
   return out
 }
@@ -171,7 +172,7 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
     const fixed = new Map<string, { anchor: MapGroup["anchor"]; shift: number }>()
     for (const g of m.groups) {
       if (g.anchor.kind === "mermaid") {
-        const d = editor.view.dom.querySelector<HTMLElement>(`.diagram-block[data-map-hash="${g.anchor.hash}"]`)
+        const d = editor.view.dom.querySelector<HTMLElement>(`.diagram-block[data-mapped][data-map-hash="${g.anchor.hash}"]`)
 
         if (d && !d.classList.contains("is-folded")) next[g.id] = topOf(d)
       } else if (g.anchor.kind === "block") {

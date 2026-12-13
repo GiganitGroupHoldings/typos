@@ -1,10 +1,22 @@
-import { AlignLeft, BookOpen, LayoutDashboard, Loader2, Maximize2, Minimize2, PenLine, SpellCheck, type LucideIcon } from "lucide-react"
+import {
+  AlignLeft,
+  Blocks,
+  BookOpen,
+  LayoutDashboard,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  PenLine,
+  SpellCheck,
+  type LucideIcon,
+} from "lucide-react"
 import type { ReactNode } from "react"
 import { translate, useLanguage } from "@/app/i18n"
 import { Button } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
 import { AssistantBall } from "./AssistantBall"
-import type { AssistantView } from "./assistantView"
+import { AssistantChat } from "./AssistantChat"
+import type { AssistantView, AssistantChat as ChatState } from "./assistantView"
 import { AI_MENU, type AiCommand } from "./prompts"
 import { summaryBlocks } from "./summaryBlocks"
 
@@ -16,21 +28,33 @@ const ICONS: Record<AiCommand, LucideIcon> = {
   lengthen: Maximize2,
   format: AlignLeft,
   board: LayoutDashboard,
+  widget: Blocks,
 }
 
-/** Команды веера относятся ко всему конспекту, а окно показывает результат объяснения. */
+const FAN_LABELS: Partial<Record<AiCommand, string>> = { board: "Создать доску по конспекту" }
+const FAN_CAPTIONS: Partial<Record<AiCommand, string>> = { board: "Создать доску", widget: "Создать виджет" }
+
+/** Команды веера относятся ко всему конспекту, а окно показывает результат объяснения или чат. */
 export function AiAssistant({
   container,
   view,
+  chat,
   onTool,
   onClose,
   onRetry,
+  onChatSend,
+  onChatToggle,
+  onChatClose,
 }: {
   container?: HTMLElement | null
   view: AssistantView
+  chat: ChatState | null
   onTool: (command: AiCommand) => void
   onClose: () => void
   onRetry: () => void
+  onChatSend: (text: string) => void
+  onChatToggle: () => void
+  onChatClose: () => void
 }) {
   useLanguage()
   return (
@@ -43,10 +67,18 @@ export function AiAssistant({
       title={translate("О чём текст?")}
       subtitle={translate(view.scope === "selection" ? "Выделенный фрагмент" : "Весь конспект")}
       toolScope={translate("Инструменты для всего конспекта")}
+      chat={{
+        open: chat !== null,
+        title: translate("Чат с помощником"),
+        subtitle: translate("Читает открытый конспект и редактирует его по твоей просьбе"),
+        onToggle: onChatToggle,
+        onClose: onChatClose,
+        children: chat && <AssistantChat chat={chat} onSend={onChatSend} />,
+      }}
       tools={AI_MENU.map(({ id, label }) => ({
         id,
-        label: translate(id === "board" ? "Создать доску по конспекту" : label),
-        caption: id === "board" ? translate("Создать доску") : undefined,
+        label: translate(FAN_LABELS[id] ?? label),
+        caption: FAN_CAPTIONS[id] ? translate(FAN_CAPTIONS[id]) : undefined,
         icon: ICONS[id],
         run: () => onTool(id),
       }))}

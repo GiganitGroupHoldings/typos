@@ -12,7 +12,19 @@ it("раскрывает инструменты без запуска запро
   const onTool = vi.fn()
   try {
     await act(async () =>
-      root.render(createElement(AiAssistant, { container, view: CLOSED_ASSISTANT, onTool, onClose: vi.fn(), onRetry: vi.fn() })),
+      root.render(
+        createElement(AiAssistant, {
+          container,
+          view: CLOSED_ASSISTANT,
+          chat: null,
+          onTool,
+          onClose: vi.fn(),
+          onRetry: vi.fn(),
+          onChatSend: vi.fn(),
+          onChatToggle: vi.fn(),
+          onChatClose: vi.fn(),
+        }),
+      ),
     )
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Помощник конспекта"]')!
     await act(async () => trigger.click())
@@ -20,7 +32,9 @@ it("раскрывает инструменты без запуска запро
     expect(trigger.hasAttribute("data-lit")).toBe(true)
     expect(onTool).not.toHaveBeenCalled()
     const menu = document.querySelector('[aria-label="Инструменты для всего конспекта"]')!
-    expect(menu.querySelectorAll("button")).toHaveLength(7)
+    expect(menu.querySelectorAll("button")).toHaveLength(8)
+    expect(menu.querySelector('[aria-label="Чат с помощником"]')).toBeNull()
+    expect(container.querySelector('.assistant-chat-trigger[aria-label="Чат с помощником"]')).not.toBeNull()
     const board = menu.querySelector<HTMLButtonElement>('button[aria-label="Создать доску по конспекту"]')!
     await act(async () => board.click())
     expect(onTool).toHaveBeenCalledExactlyOnceWith("board")
