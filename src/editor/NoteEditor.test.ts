@@ -55,6 +55,14 @@ function aiAnswer(content: string) {
   return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] })
 }
 
+it("открывает внешнюю ссылку из текста конспекта в новой вкладке", async () => {
+  const editor = await openNote()
+  await act(async () => editor.commands.setContent("[Сайт](https://example.com/)", { contentType: "markdown" }))
+  const open = vi.spyOn(window, "open").mockReturnValue(null)
+  await act(async () => host.querySelector<HTMLAnchorElement>(".tiptap a")!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/", "_blank", "noopener,noreferrer")
+})
+
 async function sendToChat(text: string) {
   const area = document.querySelector<HTMLTextAreaElement>('[aria-label="Сообщение помощнику"]')!
   await act(async () => {

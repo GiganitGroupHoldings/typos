@@ -306,9 +306,17 @@ export function NoteEditor({
       editorProps: {
         handleDOMEvents: {
           click: (_view, event) => {
-            if (!(event.target instanceof Element) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
-            const href = event.target.closest("a")?.getAttribute("href")
-            if (!href || !/^\/s\/[\w%-]+(?:\/n\/[\w%-]+)?$/.test(href)) return false
+            if (event.button !== 0 || !(event.target instanceof Element) || event.shiftKey || event.altKey) return false
+            const link = event.target.closest("a")
+            const href = link?.getAttribute("href")
+            if (!link || !href) return false
+            if (!/^\/s\/[\w%-]+(?:\/n\/[\w%-]+)?$/.test(href)) {
+              if (!["http:", "https:", "mailto:", "tel:"].includes(link.protocol)) return false
+              event.preventDefault()
+              window.open(link.href, "_blank", "noopener,noreferrer")
+              return true
+            }
+            if (event.metaKey || event.ctrlKey) return false
             event.preventDefault()
             const { notes, subjects } = useVault.getState()
             const isNote = href.includes("/n/")
