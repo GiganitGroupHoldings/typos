@@ -29,8 +29,8 @@ export function installDesktopExternalLinks(): void {
       if (event.button !== 0 || !(event.target instanceof Element)) return
       const link = event.target.closest<HTMLAnchorElement>("a[href]")
       if (!link) return
-      const raw = link.getAttribute("href") ?? ""
-      if (raw.startsWith("/s/") || !/^(https?:|mailto:|tel:)/i.test(link.href)) return
+      // Относительные ссылки тоже имеют HTTP(S)-адрес, но должны оставаться в маршрутизаторе приложения.
+      if (link.origin === window.location.origin || !/^(https?:|mailto:|tel:)/i.test(link.href)) return
       event.preventDefault()
       event.stopPropagation()
       void openExternalLink(link.href).catch((e: unknown) => console.warn("Не удалось открыть ссылку", e))
