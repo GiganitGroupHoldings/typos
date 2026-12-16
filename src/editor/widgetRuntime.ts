@@ -34,7 +34,9 @@ export function widgetRuntime(entrance: boolean): string {
   var style = document.createElement("style");
   style.textContent = [
     "html { background: transparent !important; color-scheme: light dark; }",
-    "html, body { height: auto !important; min-height: 0 !important; max-height: none !important; }",
+    "html, body { height: auto !important; min-height: 0 !important; max-height: none !important; overflow: hidden !important; }",
+    "*, *::before, *::after { scrollbar-width: none !important; }",
+    "*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }",
     "body { display: flow-root; margin: 0; background: transparent !important; color: var(--typos-fg); font-family: var(--typos-font); }",
     "img, video, canvas, svg { max-width: 100%; }",
     "img, video { height: auto; }",
@@ -51,8 +53,7 @@ export function widgetRuntime(entrance: boolean): string {
     var rect = body.getBoundingClientRect();
     var bodyBottom = rect.top + scrollY + Math.max(body.scrollHeight, rect.height);
     var docBottom = root.scrollHeight > root.clientHeight ? root.scrollHeight : 0;
-    var scrollbar = Math.max(0, innerHeight - root.clientHeight);
-    var height = Math.ceil(Math.max(bodyBottom, docBottom) + scrollbar);
+    var height = Math.ceil(Math.max(bodyBottom, docBottom));
     if (height !== lastHeight) {
       lastHeight = height;
       parent.postMessage({ type: "typos:widget-height", height: height }, "*");
@@ -97,6 +98,10 @@ export function widgetRuntime(entrance: boolean): string {
       root.removeAttribute("data-typos-assembling");
     }
   };
+  addEventListener("contextmenu", function (event) {
+    event.preventDefault();
+    parent.postMessage({ type: "typos:widget-edit", x: event.clientX, y: event.clientY }, "*");
+  });
   addEventListener("message", function (event) {
     var data = event.data;
     if (event.source !== parent || !data) return;

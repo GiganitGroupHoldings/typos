@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { blockSize, layoutFlow, parseFlowchart } from "./mermaidToMap"
-import { codeHash, parseNoteMap, resolveBlock, serializeNoteMap, type NoteMap } from "./types"
+import { codeHash, parseNoteMap, resolveBlock, resolveBlockLink, serializeNoteMap, type NoteMap } from "./types"
 
 const measure = (t: string) => blockSize(t, (line) => line.length * 8)
 
@@ -113,6 +113,26 @@ describe("файл карты", () => {
     expect(parseNoteMap("{не json")).toEqual({ version: 1, groups: [], nodes: [], edges: [] })
   })
 
+  it("сохраняет связи попапов с блоками и не ломается на старых картах", () => {
+    const map: NoteMap = {
+      version: 1,
+      groups: [{ id: "g1", anchor: { kind: "block", text: "Абзац", index: 0 } }],
+      nodes: [{ id: "n1", group: "g1", x: 10, y: 20, w: 150, h: 44, text: "Попап" }],
+      edges: [],
+      links: [{ id: "l1", node: "n1", block: { text: "Абзац", index: 0 } }],
+    }
+    expect(parseNoteMap(serializeNoteMap(map))).toEqual(map)
+    expect(parseNoteMap(JSON.stringify({ version: 1, groups: [], nodes: [], edges: [] }))).toEqual({
+      version: 1,
+      groups: [],
+      nodes: [],
+      edges: [],
+    })
+    expect(
+      parseNoteMap(JSON.stringify({ version: 1, groups: [], nodes: [{ id: "n1", group: "g1" }], edges: [], links: [] })).links,
+    ).toBeUndefined()
+  })
+
   it("якорь: по началу текста, при повторах — ближайший по номеру", () => {
     const blocks = ["# Заголовок", "Сегментирование рынка — это", "Пример", "Сегментирование рынка — это повтор"]
     expect(resolveBlock(blocks, { text: "Сегментирование рынка — это", index: 3 })).toBe(3)
@@ -120,6 +140,9 @@ describe("файл карты", () => {
 
     expect(resolveBlock(blocks, { text: "Удалённый текст", index: 2 })).toBe(2)
     expect(resolveBlock([], { text: "x", index: 0 })).toBe(-1)
+    expect(resolveBlockLink(blocks, { text: "Сегментирование рынка — это", index: 0 })).toBe(1)
+    expect(resolveBlockLink(blocks, { text: "Удалённый текст", index: 2 })).toBe(-1)
+    expect(resolveBlockLink(["", "Текст"], { text: "", index: 0 })).toBe(0)
   })
 
   it("хеш кода не зависит от пробелов", () => {

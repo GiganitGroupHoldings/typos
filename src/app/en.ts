@@ -233,6 +233,7 @@ export const en: Readonly<Record<string, string>> = {
   "Не удалось вставить виджет. Попробуй ещё раз.": "Could not insert the widget. Try again.",
   "HTML-виджет": "HTML widget",
   "Редактировать HTML": "Edit HTML",
+  "Удалить виджет": "Delete widget",
   "Переместить визуализацию": "Move visualization",
   "Расположение визуализации": "Visualization placement",
   "Освободить место для полей": "Make room in the margins",

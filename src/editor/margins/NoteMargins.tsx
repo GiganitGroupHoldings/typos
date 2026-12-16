@@ -60,7 +60,25 @@ export function NoteMargins({ editor, disabled }: { editor: Editor; disabled: bo
   const dragFrame = useRef(0)
   const [layout, setLayout] = useState(EMPTY)
   const [drag, setDrag] = useState<Drag | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
   const wide = layout.fields.left > 0 || layout.fields.right > 0
+
+  useEffect(() => {
+    const area = plane.current?.closest<HTMLElement>(".note-prose")
+    if (!area) return
+    const onMove = (event: globalThis.PointerEvent) => {
+      const id =
+        event.target instanceof Element ? (event.target.closest<HTMLElement>("[data-note-margin]")?.dataset.noteMargin ?? null) : null
+      setHovered((current) => (current === id ? current : id))
+    }
+    const onLeave = () => setHovered(null)
+    area.addEventListener("pointermove", onMove)
+    area.addEventListener("pointerleave", onLeave)
+    return () => {
+      area.removeEventListener("pointermove", onMove)
+      area.removeEventListener("pointerleave", onLeave)
+    }
+  }, [])
 
   useEffect(() => {
     const layer = plane.current
@@ -325,6 +343,7 @@ export function NoteMargins({ editor, disabled }: { editor: Editor; disabled: bo
                 key={dock?.id ?? pos}
                 style={{ left: menuRight, top: box.y + 4 }}
                 data-held={drag?.pos === pos}
+                data-shown={(dock && hovered === dock.id) || undefined}
               >
                 {wide && (
                   <button

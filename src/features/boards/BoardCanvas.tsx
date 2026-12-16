@@ -1,4 +1,3 @@
-import { invoke, isTauri } from "@tauri-apps/api/core"
 import { FileText, Link2 } from "lucide-react"
 import { motion, useReducedMotion } from "motion/react"
 import {
@@ -29,6 +28,7 @@ import { loadAiKey } from "@/features/ai/keyStore"
 import { toolIcon } from "@/features/subjects/visuals"
 import { readToolDrag, TOOL_DRAG_TYPE, type ToolDragPayload } from "@/features/tools/drag"
 import { errorText } from "@/lib/errors"
+import { openExternalLink } from "@/lib/externalLink"
 import { spring } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import { basename } from "@/storage/VaultAdapter"
@@ -868,15 +868,7 @@ export function BoardCanvas({ board }: { board: Board }) {
         linkClicks.current = null
         if (target.closest("[data-link-surface]") && clicks?.id === n.id && clicks.count >= 2) {
           const href = boardLinkUrl(n.url ?? "")
-          if (href && isTauri()) {
-            void invoke("open_web_link", { url: href }).catch((e: unknown) => toast.error(errorText(e)))
-          } else if (href) {
-            const link = document.createElement("a")
-            link.href = href
-            link.target = "_blank"
-            link.rel = "noopener noreferrer"
-            link.click()
-          }
+          if (href) void openExternalLink(href).catch((e: unknown) => toast.error(errorText(e)))
         }
       } else if (n && n.type !== "file") setEditing({ kind: "node", id: n.id })
     } else if (edgeEl) setEditing({ kind: "edge", id: edgeEl.getAttribute("data-edge-id")! })

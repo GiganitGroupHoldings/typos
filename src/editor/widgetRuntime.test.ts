@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { expandWidgetScrollers } from "./widgetRuntime"
+import { expandWidgetScrollers, widgetRuntime } from "./widgetRuntime"
 
 it("раскрывает вложенную вертикальную обёртку, но сохраняет горизонтальную прокрутку и поля ввода", () => {
   const area = document.createElement("section")
@@ -23,4 +23,13 @@ it("раскрывает вложенную вертикальную обёрт�
   expect(input.style.maxHeight).toBe("100px")
   expect(clipped.style.maxHeight).toBe("300px")
   expect(table.style.maxHeight).toBe("300px")
+})
+
+it("прячет полосы прокрутки и не добавляет их высоту к размеру виджета", () => {
+  const code = widgetRuntime(false)
+  expect(code).toContain("scrollbar-width: none")
+  expect(code).toContain("::-webkit-scrollbar { display: none")
+  expect(code).toContain("overflow: hidden")
+  expect(code).not.toContain("innerHeight - root.clientHeight")
+  expect(code).toContain("typos:widget-edit")
 })

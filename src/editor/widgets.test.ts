@@ -19,12 +19,45 @@ it("```html-блок с виджетами становится iframe в пес
   const frame = block?.querySelector("iframe")
   expect(frame).not.toBeNull()
   expect(frame?.getAttribute("sandbox")).toBe(TOOL_SANDBOX)
+  expect(frame?.getAttribute("scrolling")).toBe("no")
+  expect(block?.querySelector(".widget-edit")).toBeNull()
   const srcdoc = frame?.getAttribute("srcdoc") ?? ""
   expect(srcdoc).toContain('http-equiv="Content-Security-Policy"')
   expect(srcdoc).toContain("Привет")
   expect(srcdoc.indexOf("Content-Security-Policy")).toBeLessThan(srcdoc.indexOf("Привет"))
   editor.destroy()
   element.remove()
+})
+
+it("открывает меню виджета по правому клику: редактирование и удаление", () => {
+  const first = mount({ widgets: true }, "```html\n<p>Привет</p>\n```")
+  const block = first.element.querySelector(".widget-block")!
+  expect(block.hasAttribute("data-editing")).toBe(false)
+  block
+    .querySelector(".widget-view")!
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }))
+  const menu = document.querySelector(".widget-menu")!
+  const buttons = [...menu.querySelectorAll("button")]
+  expect(buttons.map((button) => button.textContent)).toEqual(["Редактировать HTML", "Удалить виджет"])
+  expect(block.hasAttribute("data-editing")).toBe(false)
+  buttons[0].click()
+  expect(block.hasAttribute("data-editing")).toBe(true)
+  expect(document.querySelector(".widget-menu")).toBeNull()
+  first.editor.destroy()
+  first.element.remove()
+
+  const second = mount({ widgets: true }, "```html\n<p>Пока</p>\n```")
+  const other = second.element.querySelector(".widget-block")!
+  const frame = other.querySelector("iframe")!
+  window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { type: "typos:widget-edit", x: 5, y: 6 } }))
+  const deleteButton = [...document.querySelectorAll(".widget-menu button")].find(
+    (button) => button.textContent === "Удалить виджет",
+  ) as HTMLButtonElement
+  deleteButton.click()
+  expect(second.editor.state.doc.textContent).not.toContain("Пока")
+  expect(second.element.querySelector(".widget-block")).toBeNull()
+  second.editor.destroy()
+  second.element.remove()
 })
 
 it("пустой ```html-блок показывает исходник и не создаёт iframe", () => {

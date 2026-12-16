@@ -15,6 +15,17 @@ export interface MapEdge {
   label?: string
 }
 
+export interface MapBlockRef {
+  text: string
+  index: number
+}
+
+export interface MapBlockLink {
+  id: string
+  node: string
+  block: MapBlockRef
+}
+
 export type MapAnchor = { kind: "mermaid"; hash: string } | { kind: "block"; text: string; index: number } | { kind: "abs"; y: number }
 
 export interface MapGroup {
@@ -31,6 +42,7 @@ export interface NoteMap {
   groups: MapGroup[]
   nodes: MapNode[]
   edges: MapEdge[]
+  links?: MapBlockLink[]
 }
 
 export const emptyMap = (): NoteMap => ({ version: 1, groups: [], nodes: [], edges: [] })
@@ -84,10 +96,23 @@ export function parseNoteMap(text: string | null): NoteMap {
     if (!nodes.has(e.from) || !nodes.has(e.to) || e.from === e.to) continue
     map.edges.push({ id: e.id, from: e.from, to: e.to, label: str(e.label) || undefined })
   }
+  const linkIds = new Set<string>()
+  const links: MapBlockLink[] = []
+  for (const l of list(raw.links)) {
+    const block = l.block as Raw | undefined
+    if (typeof l.id !== "string" || !l.id || linkIds.has(l.id) || typeof l.node !== "string" || !nodes.has(l.node)) continue
+    if (!block || typeof block !== "object") continue
+    linkIds.add(l.id)
+    links.push({ id: l.id, node: l.node, block: { text: str(block.text), index: Math.max(0, Math.round(num(block.index))) } })
+  }
+  if (links.length) map.links = links
   return map
 }
 
-export const serializeNoteMap = (map: NoteMap) => `${JSON.stringify(map, null, 1)}\n`
+export const serializeNoteMap = (map: NoteMap) => {
+  const { links, ...rest } = map
+  return `${JSON.stringify(links?.length ? { ...rest, links } : rest, null, 1)}\n`
+}
 
 export const mapText = (map: NoteMap) =>
   [...map.nodes.map((n) => n.text), ...map.edges.map((e) => e.label ?? "")].filter(Boolean).join("\n")
@@ -117,6 +142,18 @@ export function resolveBlock(blocks: string[], anchor: { text: string; index: nu
     if (best >= 0) return best
   }
   return Math.min(Math.max(anchor.index, 0), blocks.length - 1)
+}
+
+/** Связь карты с конкретным блоком: удалённый или переписанный блок не подменяется соседним. */
+export function resolveBlockLink(blocks: string[], ref: MapBlockRef): number {
+  const want = ref.text.trim()
+  if (!blocks.length) return -1
+  if (!want) return ref.index >= 0 && ref.index < blocks.length ? ref.index : -1
+  let best = -1
+  blocks.forEach((text, i) => {
+    if (blockKey(text).startsWith(want) && (best < 0 || Math.abs(i - ref.index) < Math.abs(best - ref.index))) best = i
+  })
+  return best
 }
 
 export const blockKey = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 40)

@@ -71,6 +71,21 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
   const [hover, setHover] = useState<{ target: Target; top: number; left: number } | null>(null)
   const [line, setLine] = useState<{ y: number; left: number; width: number } | null>(null)
   const drag = useRef<DragState | null>(null)
+  const hideTimer = useRef(0)
+
+  const cancelHide = () => {
+    if (!hideTimer.current) return
+    clearTimeout(hideTimer.current)
+    hideTimer.current = 0
+  }
+  const hideSoon = () => {
+    cancelHide()
+    // Даём курсору дойти до меню, которое выступает за левый край текста.
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = 0
+      if (!drag.current) setHover(null)
+    }, 220)
+  }
 
   const wrapper = () => self.current?.parentElement ?? null
 
@@ -106,6 +121,7 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
     if (!area) return
     const onMove = (e: MouseEvent) => {
       if (drag.current) return
+      cancelHide()
       const y = e.clientY
       let best: Target | null = null
       for (const t of targets()) {
@@ -118,12 +134,18 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
       const p = place(best)
       if (p) setHover((h) => (h && h.target.el === best!.el && Math.abs(h.top - p.top) < 0.5 ? h : { target: best!, ...p }))
     }
-    const onLeave = () => !drag.current && setHover(null)
-    const onKey = () => !drag.current && setHover(null)
+    const onLeave = () => {
+      if (!drag.current) hideSoon()
+    }
+    const onKey = () => {
+      cancelHide()
+      if (!drag.current) setHover(null)
+    }
     area.addEventListener("mousemove", onMove)
     area.addEventListener("mouseleave", onLeave)
     editor.view.dom.addEventListener("keydown", onKey)
     return () => {
+      cancelHide()
       area.removeEventListener("mousemove", onMove)
       area.removeEventListener("mouseleave", onLeave)
       editor.view.dom.removeEventListener("keydown", onKey)
@@ -345,7 +367,12 @@ export function BlockHandle({ editor, disabled }: { editor: Editor; disabled?: b
   return (
     <div ref={self} aria-hidden={!hover} className="pointer-events-none absolute top-0 left-0 z-[6] size-0">
       {hover && !disabled && (
-        <div style={{ top: hover.top, left: hover.left }} className="pointer-events-auto absolute flex items-center gap-0.5 select-none">
+        <div
+          style={{ top: hover.top, left: hover.left }}
+          onMouseEnter={cancelHide}
+          onMouseLeave={hideSoon}
+          className="pointer-events-auto absolute flex items-center gap-0.5 select-none"
+        >
           <button
             type="button"
             aria-label={translate("Новая строка ниже")}

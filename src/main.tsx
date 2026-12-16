@@ -13,6 +13,7 @@ import { initAccent } from "@/app/accent"
 import { App } from "@/app/App"
 import { DesktopStartup } from "@/app/DesktopStartup"
 import { setupPwa } from "@/app/pwa"
+import { installDesktopExternalLinks } from "@/lib/externalLink"
 
 if (import.meta.env.DEV && new URLSearchParams(location.search).has("noanim")) {
   MotionGlobalConfig.skipAnimations = true
@@ -24,6 +25,7 @@ setupPwa()
 if (isTauri()) {
   document.documentElement.dataset.desktop = ""
   document.addEventListener("contextmenu", (event) => event.preventDefault())
+  installDesktopExternalLinks()
 }
 
 if (typeof document.startViewTransition === "function") {

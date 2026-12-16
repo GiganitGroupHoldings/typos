@@ -75,7 +75,7 @@ function themeMessage() {
   }
 }
 
-/** Блок ```html: живое превью в песочнице, ленивый запуск при скролле, исходник открывается по клику. */
+/** Блок ```html: живое превью в песочнице, ленивый запуск при скролле, исходник открывается по правому клику. */
 export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) {
   const dom = document.createElement("div")
   dom.className = "widget-block"
@@ -94,6 +94,66 @@ export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) 
   let timer = 0
   let rendered = ""
   let iframe: HTMLIFrameElement | null = null
+  let menu: HTMLDivElement | null = null
+
+  const closeMenu = () => {
+    if (!menu) return
+    menu.remove()
+    menu = null
+    document.removeEventListener("pointerdown", onMenuOutside, true)
+    document.removeEventListener("keydown", onMenuKey, true)
+    document.removeEventListener("scroll", closeMenu, true)
+    removeEventListener("blur", closeMenu)
+  }
+  const onMenuOutside = (event: PointerEvent) => {
+    if (!(event.target instanceof Node) || !menu?.contains(event.target)) closeMenu()
+  }
+  const onMenuKey = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return
+    event.preventDefault()
+    event.stopPropagation()
+    closeMenu()
+  }
+  const removeWidget = () => {
+    const pos = getPos()
+    if (pos === undefined || !editor.isEditable) return
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: pos, to: pos + current.nodeSize })
+      .run()
+  }
+  const openMenu = (x: number, y: number) => {
+    closeMenu()
+    if (!editor.isEditable) return
+    const el = document.createElement("div")
+    el.className = "widget-menu glass"
+    el.setAttribute("role", "menu")
+    const item = (label: string, run: () => void, danger = false) => {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.setAttribute("role", "menuitem")
+      button.textContent = label
+      if (danger) button.className = "widget-menu-danger"
+      button.addEventListener("click", () => {
+        closeMenu()
+        run()
+      })
+      return button
+    }
+    el.append(item(translate("Редактировать HTML"), openCode), item(translate("Удалить виджет"), removeWidget, true))
+    document.body.append(el)
+    menu = el
+    const left = Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))
+    const top = Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))
+    el.style.left = `${left}px`
+    el.style.top = `${top}px`
+    document.addEventListener("pointerdown", onMenuOutside, true)
+    document.addEventListener("keydown", onMenuKey, true)
+    document.addEventListener("scroll", closeMenu, true)
+    addEventListener("blur", closeMenu)
+    el.querySelector("button")?.focus()
+  }
 
   const sync = () => {
     const editing = inside || !current.textContent.trim()
@@ -105,9 +165,14 @@ export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) 
 
   const onMessage = (event: MessageEvent) => {
     if (!iframe || event.source !== iframe.contentWindow) return
-    const data = event.data as { type?: unknown; height?: unknown } | null
+    const data = event.data as { type?: unknown; height?: unknown; x?: unknown; y?: unknown } | null
     if (data?.type === "typos:widget-height" && typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) {
       iframe.style.height = `${Math.min(Math.max(Math.ceil(data.height), HEIGHT_MIN), HEIGHT_LIMIT)}px`
+    } else if (data?.type === "typos:widget-edit" && editor.isEditable && !inside) {
+      const rect = iframe.getBoundingClientRect()
+      const x = typeof data.x === "number" && Number.isFinite(data.x) ? rect.left + data.x : rect.left + 16
+      const y = typeof data.y === "number" && Number.isFinite(data.y) ? rect.top + data.y : rect.top + 16
+      openMenu(x, y)
     }
   }
   addEventListener("message", onMessage)
@@ -119,6 +184,7 @@ export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) 
     frame.className = "widget-frame"
     frame.title = translate("HTML-виджет")
     frame.setAttribute("sandbox", TOOL_SANDBOX)
+    frame.setAttribute("scrolling", "no")
     frame.setAttribute("referrerpolicy", "no-referrer")
     frame.style.height = `${HEIGHT_INITIAL}px`
     frame.addEventListener("load", () => {
@@ -166,8 +232,7 @@ export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) 
   else mount()
   sync()
 
-  const openCode = (event: MouseEvent) => {
-    event.preventDefault()
+  const openCode = () => {
     const pos = getPos()
     if (pos === undefined || !editor.isEditable) return
     inside = true
@@ -178,15 +243,12 @@ export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) 
       .setTextSelection(pos + 1 + current.content.size)
       .run()
   }
-  if (editor.isEditable) {
-    const edit = document.createElement("button")
-    edit.type = "button"
-    edit.className = "widget-edit"
-    edit.title = translate("Редактировать HTML")
-    edit.setAttribute("aria-label", edit.title)
-    edit.addEventListener("click", openCode)
-    view.append(edit)
+  const onContextMenu = (event: MouseEvent) => {
+    if (!editor.isEditable) return
+    event.preventDefault()
+    openMenu(event.clientX, event.clientY)
   }
+  view.addEventListener("contextmenu", onContextMenu)
 
   const onSelection = () => {
     const pos = getPos()
@@ -221,7 +283,9 @@ export function widgetNodeView({ node, editor, getPos, prefix }: WidgetOptions) 
       m.type !== "selection" && (!code.contains(m.target as Node) || (m.type === "attributes" && m.target === code)),
     stopEvent: (event: Event) => view.contains(event.target as Node),
     destroy() {
+      closeMenu()
       removeEventListener("message", onMessage)
+      view.removeEventListener("contextmenu", onContextMenu)
       editor.off("selectionUpdate", onSelection)
       io?.disconnect()
       themeWatch.disconnect()

@@ -3,12 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { translate, useLanguage } from "@/app/i18n"
 import { useUi } from "@/app/store"
 import { useLiquidLens } from "@/components/ui/LiquidLens"
+import { MARGIN_GAP, marginWidths } from "@/editor/margins/marginGeometry"
 import { cn } from "@/lib/utils"
 import { useVault } from "@/vault/store"
 import { clamp, contains, curve, edgePath, rectOf, sidePoint, type Rect, type Side } from "./geometry"
 import { blockSize, layoutFlow, parseFlowchart, type LaidOut } from "./mermaidToMap"
 import { mapSlots } from "./slots"
-import { blockKey, codeHash, mapId, MIN_H, MIN_W, resolveBlock, type MapGroup, type MapNode, type NoteMap } from "./types"
+import { blockKey, codeHash, mapId, MIN_H, MIN_W, resolveBlock, resolveBlockLink, type MapGroup, type MapNode, type NoteMap } from "./types"
 
 const SIDES: Side[] = ["top", "right", "bottom", "left"]
 const NEW_W = 150
@@ -21,7 +22,13 @@ type Drag =
   | { kind: "resize"; id: string; sx: number; sy: number; w: number; h: number }
   | { kind: "connect"; from: string; side: Side; x: number; y: number }
 
-type Selection = { kind: "node" | "edge"; id: string } | null
+type Selection = { kind: "node" | "edge" | "link"; id: string } | null
+type Bounds = { left: number; right: number; padLeft: number; textWidth: number }
+type AnchorBlock = { index: number; key: string; el: HTMLElement; rect: Rect }
+
+const INITIAL_BOUNDS: Bounds = { left: 0, right: 0, padLeft: 0, textWidth: 0 }
+const sameBounds = (a: Bounds, b: Bounds) =>
+  a.left === b.left && a.right === b.right && a.padLeft === b.padLeft && a.textWidth === b.textWidth
 
 function mermaidBlocks(editor: Editor) {
   const out: { hash: string; code: string }[] = []
@@ -65,6 +72,7 @@ function withoutGroup(map: NoteMap, groupId: string): NoteMap {
     groups: map.groups.filter((g) => g.id !== groupId),
     nodes: map.nodes.filter((n) => !gone.has(n.id)),
     edges: map.edges.filter((e) => !gone.has(e.from) && !gone.has(e.to)),
+    links: map.links?.filter((l) => !gone.has(l.node)),
   }
 }
 
@@ -83,7 +91,10 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
   const saveTimer = useRef(0)
   const [tops, setTops] = useState<Record<string, number>>({})
   const topsRef = useRef(tops)
-  const [width, setWidth] = useState(0)
+  const [bounds, setBounds] = useState<Bounds>(INITIAL_BOUNDS)
+  const boundsRef = useRef(bounds)
+  const [anchors, setAnchors] = useState<AnchorBlock[]>([])
+  const anchorsRef = useRef<AnchorBlock[]>([])
   const [sig, setSig] = useState(() =>
     mermaidBlocks(editor)
       .map((b) => b.hash)
@@ -152,17 +163,27 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
       blocks().filter(
         (b) =>
           blockKey(b.textContent ?? "") !== "" ||
-          !!b.querySelector('img, hr, table, .diagram-block, [data-type="block-math"]') ||
-          b.matches(".diagram-block, hr"),
+          !!b.querySelector('img, hr, table, .diagram-block, .widget-block, [data-type="block-math"]') ||
+          b.matches("img, hr, table, .diagram-block, .widget-block"),
       ),
     [blocks],
   )
 
   const measure = useCallback(() => {
     const el = layer.current
+    const host = el?.parentElement
     const m = mapRef.current
-    if (!el || !m) return
-    const base = el.getBoundingClientRect().top
+    if (!el || !host || !m) return
+    const hostRect = host.getBoundingClientRect()
+    const workspace = host.closest<HTMLElement>(".note-margin-workspace")
+    const fields = workspace ? marginWidths(workspace.getBoundingClientRect(), hostRect) : { left: 0, right: 0 }
+    const padLeft = fields.left > 0 ? MARGIN_GAP + fields.left : 0
+    const padRight = fields.right > 0 ? MARGIN_GAP + fields.right : 0
+    const textWidth = Math.round(hostRect.width)
+    const nextBounds: Bounds = { left: -padLeft, right: textWidth + padRight, padLeft, textWidth }
+    boundsRef.current = nextBounds
+    setBounds((prev) => (sameBounds(prev, nextBounds) ? prev : nextBounds))
+    const base = hostRect.top
     const all = blocks()
     const list = contentBlocks()
     const keys = list.map((b) => blockKey(b.textContent ?? ""))
@@ -222,7 +243,44 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
         false,
       )
     }
-    setWidth(el.clientWidth)
+    const nextAnchors: AnchorBlock[] = contentBlocks()
+      .filter((b) => !b.hasAttribute("data-note-margin"))
+      .map((b, index) => {
+        const r = b.getBoundingClientRect()
+        return {
+          index,
+          key: blockKey(b.textContent ?? ""),
+          el: b,
+          rect: { x: Math.round(r.left - hostRect.left), y: Math.round(r.top - base), w: Math.round(r.width), h: Math.round(r.height) },
+        }
+      })
+    anchorsRef.current = nextAnchors
+    setAnchors((prev) => {
+      const same =
+        prev.length === nextAnchors.length &&
+        nextAnchors.every((a, i) => {
+          const p = prev[i]
+          return (
+            p?.el === a.el &&
+            p.key === a.key &&
+            p.rect.x === a.rect.x &&
+            p.rect.y === a.rect.y &&
+            p.rect.w === a.rect.w &&
+            p.rect.h === a.rect.h
+          )
+        })
+      return same ? prev : nextAnchors
+    })
+    const current = mapRef.current
+    if (current?.links?.length) {
+      const raw = nextAnchors.map((a) => a.el.textContent ?? "")
+      const nextLinks = current.links.flatMap((link) => {
+        const at = resolveBlockLink(raw, link.block)
+        return at < 0 ? [] : [{ ...link, block: { text: nextAnchors[at].key, index: at } }]
+      })
+      if (nextLinks.length !== current.links.length || JSON.stringify(nextLinks) !== JSON.stringify(current.links))
+        commit({ ...current, links: nextLinks.length ? nextLinks : undefined }, false)
+    }
     setTops((prev) => {
       const same =
         Object.keys(next).length === Object.keys(prev).length &&
@@ -272,9 +330,10 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
     if (!map) return
     let cancelled = false
     const run = async () => {
-      const el = layer.current
+      const el = layer.current?.parentElement
       let m = mapRef.current
       if (!el || !m) return
+      const column = el.clientWidth
       const present = mermaidBlocks(editor)
       const hashes = new Set(present.map((b) => b.hash))
       let changed = false
@@ -298,20 +357,20 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
         const sizes = textMeasure(editor.view.dom)
         let laid = await layoutFlow(flow, sizes)
 
-        if (laid.width > el.clientWidth && (flow.dir === "LR" || flow.dir === "RL")) {
+        if (laid.width > column && (flow.dir === "LR" || flow.dir === "RL")) {
           const tall = await layoutFlow({ ...flow, dir: "TB" }, sizes)
           if (tall.width < laid.width) laid = tall
         }
-        if (laid.width > el.clientWidth) {
-          const k = el.clientWidth / laid.width
+        if (laid.width > column) {
+          const k = column / laid.width
           laid = {
             ...laid,
-            width: el.clientWidth,
+            width: column,
             nodes: laid.nodes.map((n) => ({ ...n, x: Math.round(n.x * k), w: Math.max(MIN_W, Math.round(n.w * k)) })),
           }
         }
         if (cancelled) return
-        m = withFlow(m, b.hash, laid, el.clientWidth)
+        m = withFlow(m, b.hash, laid, column)
         changed = true
       }
       if (changed) commit(m, false)
@@ -345,11 +404,14 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
 
   const point = (e: { clientX: number; clientY: number }) => {
     const r = layer.current!.getBoundingClientRect()
-    return { x: e.clientX - r.left, y: e.clientY - r.top }
+    return { x: e.clientX - r.left + boundsRef.current.left, y: e.clientY - r.top }
   }
 
   const nodeAt = (p: { x: number; y: number }, except?: string) =>
     [...rects.values()].reverse().find((r) => r.node.id !== except && contains(r, p, 6))
+
+  const blockAt = (p: { x: number; y: number }, list = anchorsRef.current) =>
+    [...list].reverse().find((a) => a.rect.h > 0 && contains(a.rect, p, 4))
 
   const groupAt = (m: NoteMap, y: number): { map: NoteMap; group: string; top: number } => {
     const base = layer.current!.getBoundingClientRect().top
@@ -378,10 +440,11 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
   const addNode = (m: NoteMap, r: Rect): { map: NoteMap; id: string } => {
     const at = groupAt(m, r.y)
     const w = Math.max(MIN_W, r.w)
+    const b = boundsRef.current
     const node: MapNode = {
       id: mapId("n"),
       group: at.group,
-      x: clamp(r.x, 0, width - w),
+      x: clamp(r.x, b.left, b.right - w),
       y: Math.max(0, r.y) - at.top,
       w,
       h: Math.max(MIN_H, r.h),
@@ -394,12 +457,14 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
     const m = mapRef.current
     if (!m || !sel) return
     if (sel.kind === "edge") commit({ ...m, edges: m.edges.filter((e) => e.id !== sel.id) })
+    else if (sel.kind === "link") commit({ ...m, links: m.links?.filter((l) => l.id !== sel.id) })
     else {
       const marked = markEdited(m, [sel.id])
       commit({
         ...marked,
         nodes: marked.nodes.filter((n) => n.id !== sel.id),
         edges: marked.edges.filter((e) => e.from !== sel.id && e.to !== sel.id),
+        links: marked.links?.filter((l) => l.node !== sel.id),
       })
     }
     setSel(null)
@@ -472,11 +537,19 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
       const n = mapRef.current?.nodes.find((x) => x.id === d.id)
       if (!n) return
       const top = topsRef.current[n.group] ?? 0
-      patchNode(d.id, { x: Math.round(clamp(d.nx + p.x - d.sx, 0, width - n.w)), y: Math.round(Math.max(-top, d.ny + p.y - d.sy)) })
+      const b = boundsRef.current
+      patchNode(d.id, {
+        x: Math.round(clamp(d.nx + p.x - d.sx, b.left, b.right - n.w)),
+        y: Math.round(Math.max(-top, d.ny + p.y - d.sy)),
+      })
     } else if (d.kind === "resize") {
       const n = mapRef.current?.nodes.find((x) => x.id === d.id)
       if (!n) return
-      patchNode(d.id, { w: Math.round(clamp(d.w + p.x - d.sx, MIN_W, width - n.x)), h: Math.round(Math.max(MIN_H, d.h + p.y - d.sy)) })
+      const b = boundsRef.current
+      patchNode(d.id, {
+        w: Math.round(clamp(d.w + p.x - d.sx, MIN_W, b.right - n.x)),
+        h: Math.round(Math.max(MIN_H, d.h + p.y - d.sy)),
+      })
     }
   }
 
@@ -501,7 +574,24 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
         commit(markEdited({ ...m, edges: [...m.edges, { id: mapId("e"), from: d.from, to: target.node.id }] }, [d.from, target.node.id]))
         return
       }
+      const linkedTo = blockAt(p)
       const from = rects.get(d.from)
+      if (linkedTo && from && !contains(from, p, 2)) {
+        const duplicate = m.links?.some(
+          (l) => l.node === d.from && (l.block.text ? l.block.text === linkedTo.key : l.block.index === linkedTo.index),
+        )
+        if (duplicate) return
+        commit(
+          markEdited(
+            {
+              ...m,
+              links: [...(m.links ?? []), { id: mapId("l"), node: d.from, block: { text: linkedTo.key, index: linkedTo.index } }],
+            },
+            [d.from],
+          ),
+        )
+        return
+      }
       if (!from || Math.hypot(p.x - sidePoint(from, d.side).x, p.y - sidePoint(from, d.side).y) < 24) return
 
       const made = addNode(m, { x: p.x - NEW_W / 2, y: p.y - NEW_H / 2, w: NEW_W, h: NEW_H })
@@ -541,7 +631,8 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
         if (!n) return
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0
         const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0
-        patchNode(n.id, { x: clamp(n.x + dx, 0, width - n.w), y: n.y + dy }, true)
+        const b = boundsRef.current
+        patchNode(n.id, { x: clamp(n.x + dx, b.left, b.right - n.w), y: n.y + dy }, true)
       }
     }
     window.addEventListener("keydown", onKey, true)
@@ -561,124 +652,195 @@ export function NoteCanvas({ editor, noteId }: { editor: Editor; noteId: string 
     if (!m) return
     const t = text.replace(/\n{3,}/g, "\n\n").trim()
     if (!t && fresh === n.id) {
-      commit({ ...m, nodes: m.nodes.filter((x) => x.id !== n.id), edges: m.edges.filter((e) => e.from !== n.id && e.to !== n.id) }, false)
+      commit(
+        {
+          ...m,
+          nodes: m.nodes.filter((x) => x.id !== n.id),
+          edges: m.edges.filter((e) => e.from !== n.id && e.to !== n.id),
+          links: m.links?.filter((l) => l.node !== n.id),
+        },
+        false,
+      )
       setSel(null)
     } else if (t !== n.text || height > n.h) patchNode(n.id, { text: t, h: Math.max(n.h, Math.ceil(height)) }, fresh !== n.id)
     setFresh(null)
   }
 
+  useLayoutEffect(() => {
+    const linked = new Set<HTMLElement>()
+    if (map?.links?.length) {
+      const keys = anchors.map((a) => a.el.textContent ?? "")
+      for (const link of map.links) {
+        const at = resolveBlockLink(keys, link.block)
+        if (at >= 0) linked.add(anchors[at].el)
+      }
+    }
+    let target: HTMLElement | undefined
+    if (drag?.kind === "connect") {
+      const from = rects.get(drag.from)
+      const overNode = [...rects.values()].some((r) => r.node.id !== drag.from && contains(r, drag, 6))
+      if (!overNode && !(from && contains(from, drag, 2)))
+        target = [...anchors].reverse().find((a) => a.rect.h > 0 && contains(a.rect, drag, 4))?.el
+    }
+    for (const a of anchors) {
+      a.el.toggleAttribute("data-map-linked", linked.has(a.el))
+      a.el.toggleAttribute("data-map-target", a.el === target)
+    }
+    return () => {
+      for (const a of anchors) {
+        a.el.removeAttribute("data-map-linked")
+        a.el.removeAttribute("data-map-target")
+      }
+    }
+  }, [map, anchors, rects, drag])
+
   if (!map) return null
   const d = drag
+  const anchorKeys = anchors.map((a) => a.el.textContent ?? "")
+  const links = (map.links ?? []).flatMap((link) => {
+    const from = rects.get(link.node)
+    const at = resolveBlockLink(anchorKeys, link.block)
+    const to = at >= 0 ? anchors[at]?.rect : undefined
+    return from && to && to.h > 0 ? [{ link, from, to }] : []
+  })
+  const layerStyle = bounds.right > 0 ? { left: bounds.left, width: bounds.right - bounds.left } : { left: 0, right: 0 }
 
   return (
     <>
       <div
         ref={layer}
         data-map-layer=""
+        style={layerStyle}
         onPointerDown={onLayerDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={() => setDrag(null)}
-        className={cn("absolute inset-0 z-[5] select-none", mode ? "pointer-events-auto cursor-crosshair" : "pointer-events-none")}
+        className={cn("absolute top-0 bottom-0 z-[5] select-none", mode ? "pointer-events-auto cursor-crosshair" : "pointer-events-none")}
       >
-        <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible text-muted-foreground">
-          <defs>
-            <marker
-              id={`map-arrow-${noteId}`}
-              viewBox="0 0 10 10"
-              refX="9"
-              refY="5"
-              markerWidth="7"
-              markerHeight="7"
-              orient="auto-start-reverse"
-            >
-              <path d="M0 0.5 L10 5 L0 9.5 z" fill="currentColor" />
-            </marker>
-          </defs>
-          {map.edges.map((e) => {
-            const a = rects.get(e.from)
-            const b = rects.get(e.to)
-            if (!a || !b) return null
-            const g = edgePath(a, b)
-            const picked = sel?.kind === "edge" && sel.id === e.id
-            return (
-              <g key={e.id} className={picked ? "text-highlight" : undefined}>
-                {mode && (
+        <div style={{ left: bounds.padLeft, width: bounds.textWidth || "100%" }} className="pointer-events-none absolute top-0 bottom-0">
+          <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible text-muted-foreground">
+            <defs>
+              <marker
+                id={`map-arrow-${noteId}`}
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path d="M0 0.5 L10 5 L0 9.5 z" fill="currentColor" />
+              </marker>
+            </defs>
+            {map.edges.map((e) => {
+              const a = rects.get(e.from)
+              const b = rects.get(e.to)
+              if (!a || !b) return null
+              const g = edgePath(a, b)
+              const picked = sel?.kind === "edge" && sel.id === e.id
+              return (
+                <g key={e.id} className={picked ? "text-highlight" : undefined}>
+                  {mode && (
+                    <path
+                      d={g.d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      className="pointer-events-auto cursor-pointer"
+                      onPointerDown={(ev) => {
+                        ev.stopPropagation()
+                        setSel({ kind: "edge", id: e.id })
+                      }}
+                    />
+                  )}
+                  <path d={g.d} fill="none" stroke="currentColor" strokeWidth={picked ? 2 : 1.5} markerEnd={`url(#map-arrow-${noteId})`} />
+                  {e.label && (
+                    <text
+                      x={g.mid.x}
+                      y={g.mid.y}
+                      dy="0.35em"
+                      textAnchor="middle"
+                      className="fill-foreground text-[12.5px]"
+                      style={{ paintOrder: "stroke", stroke: "var(--background)", strokeWidth: 4, strokeLinejoin: "round" }}
+                    >
+                      {e.label}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+            {links.map(({ link, from, to }) => {
+              const g = edgePath(from, to)
+              const picked = sel?.kind === "link" && sel.id === link.id
+              return (
+                <g key={link.id} className={picked ? "text-highlight" : undefined}>
+                  {mode && (
+                    <path
+                      d={g.d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      className="pointer-events-auto cursor-pointer"
+                      onPointerDown={(ev) => {
+                        ev.stopPropagation()
+                        setSel({ kind: "link", id: link.id })
+                      }}
+                    />
+                  )}
+                  <path d={g.d} fill="none" stroke="currentColor" strokeWidth={picked ? 2 : 1.5} markerEnd={`url(#map-arrow-${noteId})`} />
+                </g>
+              )
+            })}
+            {d?.kind === "connect" &&
+              (() => {
+                const from = rects.get(d.from)
+                if (!from) return null
+                const targetNode = nodeAt(d, d.from)
+                const targetBlock = targetNode || contains(from, d, 2) ? undefined : blockAt(d)
+                const destination = targetNode ?? targetBlock?.rect
+                const g = destination ? edgePath(from, destination) : curve(sidePoint(from, d.side), d.side, d, null)
+                return (
                   <path
                     d={g.d}
                     fill="none"
-                    stroke="transparent"
-                    strokeWidth={14}
-                    className="pointer-events-auto cursor-pointer"
-                    onPointerDown={(ev) => {
-                      ev.stopPropagation()
-                      setSel({ kind: "edge", id: e.id })
-                    }}
+                    stroke="currentColor"
+                    strokeWidth={1.5}
+                    strokeDasharray="5 4"
+                    markerEnd={`url(#map-arrow-${noteId})`}
+                    className="text-highlight"
                   />
-                )}
-                <path d={g.d} fill="none" stroke="currentColor" strokeWidth={picked ? 2 : 1.5} markerEnd={`url(#map-arrow-${noteId})`} />
-                {e.label && (
-                  <text
-                    x={g.mid.x}
-                    y={g.mid.y}
-                    dy="0.35em"
-                    textAnchor="middle"
-                    className="fill-foreground text-[12.5px]"
-                    style={{ paintOrder: "stroke", stroke: "var(--background)", strokeWidth: 4, strokeLinejoin: "round" }}
-                  >
-                    {e.label}
-                  </text>
-                )}
-              </g>
-            )
-          })}
-          {d?.kind === "connect" &&
-            (() => {
-              const from = rects.get(d.from)
-              if (!from) return null
-              const target = nodeAt(d, d.from)
-              const g = target ? edgePath(from, target) : curve(sidePoint(from, d.side), d.side, d, null)
-              return (
-                <path
-                  d={g.d}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.5}
-                  strokeDasharray="5 4"
-                  markerEnd={`url(#map-arrow-${noteId})`}
-                  className="text-highlight"
-                />
-              )
-            })()}
-        </svg>
+                )
+              })()}
+          </svg>
 
-        {[...rects.values()].map((r) => (
-          <MapBlock
-            key={r.node.id}
-            node={r.node}
-            rect={r}
-            mode={mode}
-            selected={sel?.kind === "node" && sel.id === r.node.id}
-            editing={editing === r.node.id}
-            onPointerDown={(e) => onNodeDown(e, r.node)}
-            onDoubleClick={() => mode && setEditing(r.node.id)}
-            onHandleDown={(e, side) => onHandleDown(e, r.node, side)}
-            onResizeDown={(e) => onResizeDown(e, r.node)}
-            onCommit={(text, h) => commitText(r.node, text, h)}
-          />
-        ))}
+          {[...rects.values()].map((r) => (
+            <MapBlock
+              key={r.node.id}
+              node={r.node}
+              rect={r}
+              mode={mode}
+              selected={sel?.kind === "node" && sel.id === r.node.id}
+              editing={editing === r.node.id}
+              onPointerDown={(e) => onNodeDown(e, r.node)}
+              onDoubleClick={() => mode && setEditing(r.node.id)}
+              onHandleDown={(e, side) => onHandleDown(e, r.node, side)}
+              onResizeDown={(e) => onResizeDown(e, r.node)}
+              onCommit={(text, h) => commitText(r.node, text, h)}
+            />
+          ))}
 
-        {d?.kind === "draw" && (
-          <div
-            style={rectStyle(rectOf(d.x0, d.y0, d.x1, d.y1))}
-            className={cn(
-              "pointer-events-none absolute rounded-[14px] border-[1.5px] border-dashed",
-              rectOf(d.x0, d.y0, d.x1, d.y1).w >= MIN_W && rectOf(d.x0, d.y0, d.x1, d.y1).h >= MIN_H
-                ? "border-highlight bg-highlight/5"
-                : "border-muted-foreground/50",
-            )}
-          />
-        )}
+          {d?.kind === "draw" && (
+            <div
+              style={rectStyle(rectOf(d.x0, d.y0, d.x1, d.y1))}
+              className={cn(
+                "pointer-events-none absolute rounded-[14px] border-[1.5px] border-dashed",
+                rectOf(d.x0, d.y0, d.x1, d.y1).w >= MIN_W && rectOf(d.x0, d.y0, d.x1, d.y1).h >= MIN_H
+                  ? "border-highlight bg-highlight/5"
+                  : "border-muted-foreground/50",
+              )}
+            />
+          )}
+        </div>
       </div>
       {mode && <MapHint />}
     </>
