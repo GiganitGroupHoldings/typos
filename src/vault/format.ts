@@ -48,11 +48,11 @@ export function parseFrontmatter(text: string): Parsed {
     if (!m) continue
     const [, key, raw] = m
     const value = raw.trim()
-    if (key === "noteTitle" && value.startsWith('"') && value.endsWith('"')) {
+    if ((key === "noteTitle" || key === "tex") && value.startsWith('"') && value.endsWith('"')) {
       try {
-        const title: unknown = JSON.parse(value)
-        if (typeof title === "string") {
-          meta[key] = title
+        const parsed: unknown = JSON.parse(value)
+        if (typeof parsed === "string") {
+          meta[key] = parsed
           continue
         }
       } catch {
@@ -68,7 +68,7 @@ export function parseFrontmatter(text: string): Parsed {
 export function serializeFrontmatter(meta: Record<string, string>, body: string): string {
   const order = ["id", "created", "updated", "order"]
   const keys = [...order.filter((k) => k in meta), ...Object.keys(meta).filter((k) => !order.includes(k))]
-  const head = keys.map((k) => `${k}: ${k === "noteTitle" ? JSON.stringify(meta[k]) : meta[k]}`).join("\n")
+  const head = keys.map((k) => `${k}: ${k === "noteTitle" || k === "tex" ? JSON.stringify(meta[k]) : meta[k]}`).join("\n")
   return `---\n${head}\n---\n\n${body.replace(/^\n+/, "")}`
 }
 
@@ -203,9 +203,9 @@ export function extractExcerpt(body: string, max = 140): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 }
 
-export function parsePinBody(body: string): { title: string; tex?: string; text?: string } {
+export function parsePinBody(body: string, legacyTex = true): { title: string; tex?: string; text?: string } {
   const title = extractTitle(body)
-  const block = body.match(/\$\$\s*\n?([\s\S]+?)\n?\s*\$\$/)
+  const block = legacyTex ? body.match(/\$\$\s*\n?([\s\S]+?)\n?\s*\$\$/) : null
   const content = body.replace(/^\s*#\s+[^\n]*(?:\n|$)/, "")
   const text = (block ? content.replace(block[0], "") : content).trim()
   return { title, tex: block?.[1].trim() || undefined, text: text || undefined }
@@ -213,4 +213,9 @@ export function parsePinBody(body: string): { title: string; tex?: string; text?
 
 export function serializePinBody(title: string, tex?: string, text?: string): string {
   return [`# ${title}`, tex ? `$$\n${tex}\n$$` : "", text ?? ""].filter(Boolean).join("\n\n") + "\n"
+}
+
+/** Тело закрепа нового формата: формула и подсказки живут во frontmatter, объяснение — обычный Markdown. */
+export function serializePinTextBody(title: string, text?: string): string {
+  return [`# ${title}`, text ?? ""].filter(Boolean).join("\n\n") + "\n"
 }

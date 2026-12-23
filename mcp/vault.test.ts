@@ -187,6 +187,37 @@ describe("картинки, закреп, тулзы, поиск, корзина
     expect(t.trash).toMatch(/^\.studynotes\/trash\//)
     expect((await loadVault(a)).notes).toHaveLength(0)
   })
+
+  it("create_pins копирует блоки конспекта 1в1 и сохраняет подсказки", async () => {
+    await v.createSubject({ name: "Менеджмент" })
+    const note = await v.createNote({
+      subject: "Менеджмент",
+      title: "Вопросы",
+      markdown: "## SMART\n\n| S | Specific |\n| - | - |\n| M | Measurable |\n\n## Цели\n\nОтвет про цели",
+    })
+    const { blocks } = await v.readNote(note.id, { blocks: true })
+    expect(blocks?.length).toBeGreaterThanOrEqual(3)
+    const start = blocks!.findIndex((b) => b.markdown.startsWith("|"))
+    const end = blocks!.findIndex((b) => b.markdown.includes("Measurable"))
+    const result = await v.createPins({
+      subject: "Менеджмент",
+      pins: [
+        {
+          title: "SMART",
+          fromBlocks: { noteId: note.id, fromBlock: start + 1, toBlock: end + 1 },
+          hints: [{ title: "Расшифровка", text: "**S** — Specific" }],
+        },
+      ],
+    })
+    expect(result).toMatchObject({ created: 1, warnings: [] })
+    const pins = await v.listPins({ subject: "Менеджмент" })
+    expect(pins).toMatchObject([{ id: result.ids[0], title: "SMART", kind: "content" }])
+    const subject = await v.getSubject("Менеджмент")
+    expect(subject.pins?.[0]).toMatchObject({
+      text: "| S | Specific |\n| - | - |\n| M | Measurable |",
+      hints: [{ title: "Расшифровка", text: "**S** — Specific" }],
+    })
+  })
 })
 
 describe("доски", () => {

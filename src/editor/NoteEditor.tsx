@@ -70,6 +70,7 @@ import { NewSubnoteDialog } from "./NewSubnoteDialog"
 import { applyNoteChatEdits, assertChatSnapshot, chatNoteSnapshot, chatTargetRange } from "./noteChatEdits"
 import { applyProofEdits, proofEdits, proofMessages, proofSegments, type ProofEdit } from "./proofread"
 import { ProofreadDialog } from "./ProofreadDialog"
+import { selectionToMarkdown } from "./selectionMarkdown"
 import { SideToolbar } from "./SideToolbar"
 import { TableMenu } from "./TableMenu"
 import { htmlMathToNodes, looksLikeMarkdown, normalizeMarkdownMath } from "./texImport"
@@ -516,9 +517,9 @@ export function NoteEditor({
     [],
   )
 
-  const pinSelection = (text: string) => {
+  const pinSelection = (text: string, markdown = text) => {
     const title = text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text
-    openPinEditor({ subjectId: note.subjectId, title, text: text.length > 60 ? text : undefined })
+    openPinEditor({ subjectId: note.subjectId, title, text: markdown })
   }
 
   const pinMath = (latex: string) => {
@@ -832,6 +833,22 @@ export function NoteEditor({
         const changed = applyNoteChatEdits(ed, snapshot, answer.edits)
         reply = translate(changed ? "Конспект изменён." : "Конспект уже выглядит так. Ничего не изменилось.")
         if (changed) toast.success(reply, { action: aiUndoAction(ed) })
+      } else if (answer.kind === "pins") {
+        verify()
+        const cards = answer.pins.map((item) => {
+          let text = item.text?.trim() ?? ""
+          if (item.fromBlock !== undefined) {
+            const start = snapshot.blocks.get(item.fromBlock)
+            const end = snapshot.blocks.get(item.toBlock ?? item.fromBlock)
+            if (!start || !end || end.to < start.from)
+              throw new Error(translate("Модель указала неверные блоки для закрепа. Попробуй ещё раз."))
+            text = [text, selectionToMarkdown(ed, start.from, end.to)].filter(Boolean).join("\n\n")
+          }
+          if (!text) throw new Error(translate("Модель вернула пустой закреп. Попробуй ещё раз."))
+          return { title: item.title, text, hints: item.hints }
+        })
+        for (const card of cards) await useVault.getState().createPin(note.subjectId, card)
+        reply = translate("Создано закрепов: {0}.", cards.length)
       } else {
         verify()
         const range = answer.target === "request" ? null : chatTargetRange(snapshot, answer.target)
@@ -924,7 +941,7 @@ export function NoteEditor({
           onPin={() => {
             const { from, to } = editor.state.selection
             const text = editor.state.doc.textBetween(from, to, " ").trim()
-            if (text) pinSelection(text)
+            if (text) pinSelection(text, selectionToMarkdown(editor, from, to))
           }}
           onExport={() => exportMarkdown(note, currentMarkdown())}
           onCreateBoard={() => void runNoteBoard("note")}

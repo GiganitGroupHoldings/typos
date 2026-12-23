@@ -24,7 +24,7 @@ export async function readProjectText(kind: "pdf" | "docx", blob: Blob, options:
   if (blob.size > MAX_FILE_BYTES) throw new Error("Файл больше 50 МБ. Сохрани нужную часть отдельным файлом в «Проектах».")
   const data = new Uint8Array(await blob.arrayBuffer())
   const offset = options.offset ?? 0
-  const maxChars = options.maxChars ?? 16_000
+  const maxChars = options.maxChars ?? 32_000
   if (kind === "pdf") return readPdf(data, options.startPage ?? 1, options.pageCount ?? 5, offset, maxChars)
   if (options.startPage !== undefined || options.pageCount !== undefined) {
     throw new Error("Для DOCX укажи offset и maxChars. Номера страниц доступны для PDF.")

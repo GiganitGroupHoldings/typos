@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { buildDocs, createIndex, search } from "@/features/search/searchIndex"
 import { sampleVault } from "@/test/sampleVault"
-import { fileKind } from "./format"
+import { fileKind, serializeFrontmatter } from "./format"
 import * as repo from "./repo"
 
 const sample = async () => {
@@ -22,6 +22,29 @@ describe("закреп", () => {
 
     const reloaded = (await repo.loadVault(a)).pins.find((x) => x.id === p.id)
     expect(reloaded).toMatchObject({ title: "Импульс тела", tex: "\\vec p = m\\vec v", text: "векторная величина", order: 0 })
+  })
+
+  it("хранит rich-текст с формулами и подсказки, не путая формулу в тексте с tex", async () => {
+    const { a, v } = await sample()
+    const pin = await repo.createPin(
+      a,
+      v.subjects[0],
+      {
+        title: "SMART",
+        tex: "S = M + A",
+        text: "| a | b |\n| - | - |\n| 1 | 2 |\n\nФормула в тексте: $$x^2$$",
+        hints: [{ title: "Определение цели", text: "**Цель** — результат" }],
+      },
+      0,
+    )
+    const loaded = (await repo.loadVault(a)).pins.find((p) => p.id === pin.id)!
+    expect(loaded.tex).toBe("S = M + A")
+    expect(loaded.text).toContain("$$x^2$$")
+    expect(loaded.hints).toEqual([{ title: "Определение цели", text: "**Цель** — результат" }])
+    const legacy = serializeFrontmatter({ id: "old", order: "1", kind: "formula" }, "# Старое\n\n$$\na^2\n$$\n\nПояснение\n")
+    await a.writeText("Линейная алгебра/Закреп/Старое.md", legacy)
+    const old = (await repo.loadVault(a)).pins.find((p) => p.id === "old")!
+    expect(old).toMatchObject({ tex: "a^2", text: "Пояснение" })
   })
 })
 

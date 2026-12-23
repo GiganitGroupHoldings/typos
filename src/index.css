@@ -707,6 +707,30 @@
     color: var(--foreground);
     font-family: var(--note-font, var(--font-sans));
   }
+  .note-prose.pin-prose {
+    max-width: none;
+    font-size: 13px;
+    line-height: 1.5;
+    color: inherit;
+  }
+  .note-prose.pin-prose h1 {
+    font-size: 20px;
+    margin: 0.2em 0 0.4em;
+  }
+  .note-prose.pin-prose h2 {
+    font-size: 17px;
+    margin: 0.8em 0 0.3em;
+  }
+  .note-prose.pin-prose h3 {
+    font-size: 15px;
+    margin: 0.7em 0 0.25em;
+  }
+  .note-prose.pin-prose p {
+    margin: 0 0 0.6em;
+  }
+  .note-prose.pin-prose table {
+    font-size: 12px;
+  }
   .note-prose[data-font="serif"] {
     font-size: calc((var(--note-base) + 1px) * var(--note-scale, 1));
     line-height: 1.7;

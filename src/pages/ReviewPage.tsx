@@ -5,19 +5,20 @@ import { Link, Navigate, useParams } from "react-router"
 import { translate, useLanguage } from "@/app/i18n"
 import { Button } from "@/components/ui/Button"
 import { Kbd } from "@/components/ui/Kbd"
+import { PinMarkdown } from "@/features/pins/PinRichText"
 import { SubjectBadge, subjectStyle } from "@/features/subjects/visuals"
 import { plural } from "@/lib/format"
 import { dur, easeIn, easeOut, pageEnter, spring } from "@/lib/motion"
 import { isQuizPin } from "@/lib/pins"
 import { Tex } from "@/lib/Tex"
 import type { Pin } from "@/types"
-import { usePinsOf, useSubject } from "@/vault/hooks"
+import { usePinsOfTree, useSubject } from "@/vault/hooks"
 
 export function ReviewPage() {
   useLanguage()
   const { subjectId } = useParams()
   const subject = useSubject(subjectId)
-  const pins = usePinsOf(subjectId).filter(isQuizPin)
+  const pins = usePinsOfTree(subjectId).filter(isQuizPin)
   const [round, setRound] = useState(0)
   const [shuffled, setShuffled] = useState(false)
 
@@ -76,6 +77,7 @@ function Session({ pins, shuffle, onRestart }: { pins: Pin[]; shuffle: boolean; 
   const initial = useMemo(() => (shuffle ? shuffleArr(pins) : pins), [pins, shuffle])
   const [queue, setQueue] = useState(initial)
   const [flipped, setFlipped] = useState(false)
+  const [shownHints, setShownHints] = useState(0)
   const [firstTry, setFirstTry] = useState(new Set<string>())
   const [missed, setMissed] = useState(new Set<string>())
   const total = pins.length
@@ -86,6 +88,7 @@ function Session({ pins, shuffle, onRestart }: { pins: Pin[]; shuffle: boolean; 
     (knew: boolean) => {
       if (!card) return
       setFlipped(false)
+      setShownHints(0)
       if (knew) {
         if (!missed.has(card.id)) setFirstTry((s) => new Set(s).add(card.id))
         setQueue((q) => q.slice(1))
@@ -148,10 +151,14 @@ function Session({ pins, shuffle, onRestart }: { pins: Pin[]; shuffle: boolean; 
 
       <div className="relative flex-1 [perspective:1200px]">
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.button
+          <motion.div
             key={card.id + (missed.has(card.id) ? "-again" : "")}
-            type="button"
+            role="button"
+            tabIndex={0}
             onClick={() => setFlipped((f) => !f)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") setFlipped((f) => !f)
+            }}
             aria-label={flipped ? translate("Показать вопрос") : translate("Показать ответ")}
             initial={{ opacity: 0, x: 40 }}
             animate={{ opacity: 1, x: 0, transition: { duration: dur.slow, ease: easeOut } }}
@@ -166,6 +173,28 @@ function Session({ pins, shuffle, onRestart }: { pins: Pin[]; shuffle: boolean; 
               <Face>
                 <span className="text-[13px] font-semibold tracking-wide text-(--subject) uppercase">{translate("Вспомни")}</span>
                 <span className="mt-3 text-[28px] leading-tight font-bold tracking-tight">{card.title}</span>
+                {!!card.hints?.length && (
+                  <div className="mt-4 w-full max-w-md space-y-2" onClick={(event) => event.stopPropagation()}>
+                    {card.hints.slice(0, shownHints).map((hint, index) => (
+                      <div key={index} className="rounded-xl border bg-background/60 px-3 py-2 text-left">
+                        <div className="text-[12px] font-semibold">{hint.title}</div>
+                        <PinMarkdown text={hint.text} className="text-[12px] text-muted-foreground" />
+                      </div>
+                    ))}
+                    {shownHints < card.hints.length && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setShownHints((n) => n + 1)
+                        }}
+                      >
+                        {shownHints ? translate("Ещё подсказка") : translate("Подсказка")}
+                      </Button>
+                    )}
+                  </div>
+                )}
                 <span className="mt-6 text-[13px] text-muted-foreground">
                   {translate("Перевернуть")} <Kbd>{translate("Пробел")}</Kbd>
                 </span>
@@ -177,12 +206,10 @@ function Session({ pins, shuffle, onRestart }: { pins: Pin[]; shuffle: boolean; 
                     <Tex tex={card.tex} block />
                   </div>
                 )}
-                {card.text && (
-                  <p className="mt-3 text-[15px] whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{card.text}</p>
-                )}
+                {card.text && <PinMarkdown text={card.text} className="mt-3 w-full text-[15px] text-muted-foreground" />}
               </Face>
             </motion.div>
-          </motion.button>
+          </motion.div>
         </AnimatePresence>
       </div>
 

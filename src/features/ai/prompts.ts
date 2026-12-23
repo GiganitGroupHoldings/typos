@@ -5,7 +5,7 @@ export type AiCommand = AiAction | "summary" | "proofread" | "board" | "widget"
 export type SummaryScope = "selection" | "note"
 
 /** Сколько символов отдаём модели: длиннее — дороже запрос и хуже ответ. */
-export const AI_TEXT_LIMIT = 12_000
+export const AI_TEXT_LIMIT = 160_000
 
 export interface AiRequest {
   messages: ChatMessage[]
@@ -60,7 +60,7 @@ export function textRequest(action: AiAction, text: string, scope: SummaryScope 
       },
       { role: "user", content: `<text>\n${text}\n</text>` },
     ],
-    maxTokens: (action === "lengthen" ? 3000 : 2000) * (scope === "note" ? 2 : 1),
+    maxTokens: (action === "lengthen" ? 3000 : 2000) * (scope === "note" ? 3 : 1),
     temperature: 0.3,
   }
 }
@@ -78,7 +78,7 @@ export function summaryRequest(text: string, scope: SummaryScope): SummaryReques
       },
       { role: "user", content: `<text>\n${clipped}\n</text>` },
     ],
-    maxTokens: scope === "selection" ? 500 : 800,
+    maxTokens: scope === "selection" ? 500 : 1600,
     temperature: 0.2,
     truncated,
   }
@@ -110,7 +110,7 @@ export function widgetRequest(text: string, instruction?: string): AiRequest {
           : `Создай виджет, который наглядно раскрывает фрагмент:\n\n<text>\n${text}\n</text>`,
       },
     ],
-    maxTokens: 8000,
+    maxTokens: 12000,
     temperature: 0.4,
   }
 }

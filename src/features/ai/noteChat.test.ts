@@ -20,5 +20,8 @@ it("разбирает ответ, точечную замену, виджет �
   ).toMatchObject({ kind: "edit", edits: [{ text: "попа" }] })
   expect(parseNoteChatAnswer('{"kind":"widget","target":3,"instruction":"График"}')).toMatchObject({ kind: "widget", target: 3 })
   expect(parseNoteChatAnswer('{"kind":"board","target":"request","instruction":"Цикл сна"}')).toMatchObject({ kind: "board" })
+  expect(
+    parseNoteChatAnswer('{"kind":"pins","pins":[{"title":"SMART","fromBlock":2,"toBlock":4,"hints":[{"title":"Цель","text":"Кратко"}]}]}'),
+  ).toMatchObject({ kind: "pins", pins: [{ title: "SMART", fromBlock: 2, toBlock: 4 }] })
   expect(() => parseNoteChatAnswer('{"kind":"edit","edits":[{"op":"delete_file","target":"/"}]}')).toThrow()
 })

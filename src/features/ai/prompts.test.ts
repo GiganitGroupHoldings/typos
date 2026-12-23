@@ -27,7 +27,7 @@ it("объясняет фрагмент и весь конспект по-раз
 
   const note = summaryRequest("Матрицы", "note")
   expect(note.messages[0].content).toContain("конспект кратко и структурно")
-  expect(note.maxTokens).toBe(800)
+  expect(note.maxTokens).toBe(1600)
 })
 
 it("обрезает длинный текст по лимиту и помечает ответ", () => {

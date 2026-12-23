@@ -5,7 +5,7 @@ import { BOARD_EXT, emptyBoard, parseBoard, serializeBoard, type BoardData } fro
 import { pinUrl } from "@/lib/pins"
 import { SUBJECT_COLOR_IDS, SUBJECT_ICON_IDS, validCustomColor } from "@/lib/subjectPalette"
 import { basename, dirname, fileExt, fileTitle, joinPath, safeName, uniquePath, type VaultAdapter } from "@/storage/VaultAdapter"
-import type { Board, Note, Pin, Subject, SubjectColor, SubjectIcon, SubjectInput, Tool, ToolIcon } from "@/types"
+import type { Board, Note, Pin, PinHint, Subject, SubjectColor, SubjectIcon, SubjectInput, Tool, ToolIcon } from "@/types"
 import {
   BOARDS_DIR,
   extractExcerpt,
@@ -19,7 +19,7 @@ import {
   PINS_DIR,
   PROJECTS_DIR,
   serializeFrontmatter,
-  serializePinBody,
+  serializePinTextBody,
   SUBFOLDERS_DIR,
   SUBJECT_META,
   TOOLS_DIR,
@@ -60,14 +60,16 @@ export async function loadVault(a: VaultAdapter, { includeProjectSizes = true } 
       }),
       readFiles(a, joinPath(subject.dir, PINS_DIR), ".md", async (path, text) => {
         const { meta, body } = parseFrontmatter(text)
-        const p = parsePinBody(body)
+        const legacy = meta.format !== "2"
+        const p = parsePinBody(body, legacy)
         data.pins.push({
           id: meta.id || pathId(path),
           subjectId: subject.id,
           path,
           title: p.title || basename(path).replace(/\.md$/, ""),
-          tex: p.tex,
+          tex: legacy ? p.tex : meta.tex,
           text: p.text,
+          hints: parsePinHints(meta.hints),
           kind: meta.kind === "link" ? "link" : meta.kind === "formula" ? "formula" : "content",
           quiz: meta.kind !== "link" && meta.quiz !== "false",
           url: pinUrl(meta.url),
@@ -499,6 +501,7 @@ export interface PinInput {
   title: string
   tex?: string
   text?: string
+  hints?: PinHint[]
   kind?: Pin["kind"]
   quiz?: boolean
   url?: string
@@ -507,26 +510,47 @@ export interface PinInput {
 
 const clean = (s?: string) => s?.trim() || undefined
 
+function parsePinHints(raw?: string): PinHint[] | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return undefined
+    const hints = parsed
+      .filter((item): item is PinHint => !!item && typeof item.title === "string" && typeof item.text === "string")
+      .map((item) => ({ title: item.title, text: item.text }))
+    return hints.length ? hints : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function pinFile(id: string, order: number, p: PinInput) {
   const meta: Record<string, string> = {
     id,
     order: String(order),
+    format: "2",
     kind: p.kind ?? "content",
     quiz: String(p.quiz !== false && p.kind !== "link"),
   }
+  if (p.tex) meta.tex = p.tex
+  if (p.hints?.length) meta.hints = JSON.stringify(p.hints)
   if (p.kind === "link" && p.url) meta.url = p.url
   if (p.kind === "link" && p.icon) meta.icon = p.icon
-  return serializeFrontmatter(meta, serializePinBody(p.title, clean(p.tex), clean(p.text)))
+  return serializeFrontmatter(meta, serializePinTextBody(p.title, clean(p.text)))
 }
 
 function pinFields(input: PinInput, previous?: Pin): PinInput {
   const kind = input.kind ?? previous?.kind ?? "content"
   const url = kind === "link" ? pinUrl(input.url ?? previous?.url) : undefined
   if (kind === "link" && !url) throw new Error(translate("Вставь корректную ссылку на сайт: https://example.com."))
+  const hints = (input.hints ?? previous?.hints ?? [])
+    .map((hint) => ({ title: hint.title.trim(), text: hint.text.trim() }))
+    .filter((hint) => hint.title && hint.text)
   return {
     title: input.title.trim(),
     tex: clean(input.tex),
     text: clean(input.text),
+    hints: hints.length ? hints : undefined,
     kind,
     quiz: kind !== "link" && (input.quiz ?? previous?.quiz ?? true),
     url,

@@ -24,6 +24,7 @@ import { useLiquidLens } from "@/components/ui/LiquidLens"
 import { AI_MENU, type AiCommand } from "@/features/ai/prompts"
 import { cn } from "@/lib/utils"
 import { COLOR_LABELS, NOTE_COLORS, type NoteColor } from "./colors"
+import { selectionToMarkdown } from "./selectionMarkdown"
 
 type Panel = "turn" | "color" | "link" | "ai" | null
 
@@ -142,9 +143,9 @@ export function BubbleToolbar({
   editor: Editor
 
   linkRequest: number
-  onFormula: () => void
-  onPin: (text: string) => void
-  onAi: (command: AiCommand) => void
+  onFormula?: () => void
+  onPin?: (text: string, markdown: string) => void
+  onAi?: (command: AiCommand) => void
 }) {
   useLanguage()
   const [panel, setPanel] = useState<Panel>(null)
@@ -197,6 +198,11 @@ export function BubbleToolbar({
   const selectionText = () => {
     const { from, to } = editor.state.selection
     return editor.state.doc.textBetween(from, to, " ").trim()
+  }
+
+  const selectionMarkdown = () => {
+    const { from, to } = editor.state.selection
+    return selectionToMarkdown(editor, from, to)
   }
 
   return (
@@ -277,7 +283,7 @@ export function BubbleToolbar({
                     toggle("link")
                   }}
                 />
-                <Btn icon={Radical} label={translate("В формулу")} shortcut="Ctrl Shift E" onClick={onFormula} />
+                {onFormula && <Btn icon={Radical} label={translate("В формулу")} shortcut="Ctrl Shift E" onClick={onFormula} />}
                 <ToolbarButton
                   type="button"
                   title={translate("Цвет текста и фона")}
@@ -295,16 +301,20 @@ export function BubbleToolbar({
                   </span>
                   <ChevronDown className="size-3 text-muted-foreground" />
                 </ToolbarButton>
-                <Btn icon={Sparkles} label={translate("Помощник")} active={panel === "ai"} onClick={() => toggle("ai")} />
-                <Sep />
-                <Btn
-                  icon={Pin}
-                  label={translate("В закреп")}
-                  onClick={() => {
-                    const text = selectionText()
-                    if (text) onPin(text)
-                  }}
-                />
+                {onAi && <Btn icon={Sparkles} label={translate("Помощник")} active={panel === "ai"} onClick={() => toggle("ai")} />}
+                {onPin && (
+                  <>
+                    <Sep />
+                    <Btn
+                      icon={Pin}
+                      label={translate("В закреп")}
+                      onClick={() => {
+                        const text = selectionText()
+                        if (text) onPin(text, selectionMarkdown())
+                      }}
+                    />
+                  </>
+                )}
               </>
             )}
           </ToolbarMouse.Provider>
@@ -417,7 +427,7 @@ export function BubbleToolbar({
                 </form>
               )}
 
-              {panel === "ai" && (
+              {panel === "ai" && onAi && (
                 <ul role="menu" aria-label={translate("Помощник")} className="w-56">
                   <li className="px-2 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
                     {translate("Помощник")}

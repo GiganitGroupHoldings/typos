@@ -42,7 +42,7 @@ it("не затирает новые правки, сделанные во вр�
 })
 
 it("не применяет часть ответа, если другая правка не совпала или текст показан не полностью", () => {
-  const editor = mount(`# Конспект\n\nПервый блок\n\n${"Второй ".repeat(1100)}`)
+  const editor = mount(`# Конспект\n\nПервый блок\n\n${"Второй ".repeat(12000)}`)
   const before = editor.getMarkdown()
   const snapshot = chatNoteSnapshot(editor, "Конспект")
   expect(snapshot.context.complete).toBe(false)

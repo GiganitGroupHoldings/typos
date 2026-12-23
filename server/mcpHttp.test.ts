@@ -118,7 +118,7 @@ it("проверяет подпись, срок, issuer, audience, владел�
     expect(response.status).toBe(401)
   }
   await connect()
-  expect((await client!.listTools()).tools).toHaveLength(16)
+  expect((await client!.listTools()).tools).toHaveLength(18)
 })
 
 it("создаёт, читает, меняет и удаляет конспект через HTTP и настоящий сервер хранения", async () => {

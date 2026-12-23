@@ -11,7 +11,7 @@ import { useIsMobile } from "@/hooks/useIsMobile"
 import { dur, easeIn, springSoft } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { Pin } from "@/types"
-import { usePinsOf, useSubject } from "@/vault/hooks"
+import { usePinsOfTree, useSubject } from "@/vault/hooks"
 import { useVault } from "@/vault/store"
 import { PinActions } from "./PinActions"
 import { PinBody } from "./PinCard"
@@ -21,7 +21,7 @@ export function PinsDrawer() {
   useLanguage()
   const { subjectId } = useParams()
   const subject = useSubject(subjectId)
-  const pins = usePinsOf(subjectId)
+  const pins = usePinsOfTree(subjectId)
   const open = useUi((s) => s.pinsOpen)
   const setOpen = useUi((s) => s.setPinsOpen)
   const lens = useLiquidLens(CARD_LENS)
@@ -88,7 +88,7 @@ export function PinsDrawer() {
               </Button>
             </div>
           ) : (
-            <PinList pins={pins} subjectId={subject.id} />
+            <PinList pins={pins} />
           )}
         </motion.aside>
       )}
@@ -96,18 +96,27 @@ export function PinsDrawer() {
   )
 }
 
-function PinList({ pins, subjectId }: { pins: Pin[]; subjectId: string }) {
+function PinList({ pins }: { pins: Pin[] }) {
   const [order, setOrder] = useState(pins)
   useEffect(() => setOrder(pins), [pins])
   const commit = () => {
-    const ids = order.map((p) => p.id)
-    if (ids.join() !== pins.map((p) => p.id).join()) void useVault.getState().reorderPins(subjectId, ids)
+    const groups = new Map<string, Pin[]>()
+    for (const pin of order) {
+      const list = groups.get(pin.subjectId) ?? []
+      list.push(pin)
+      groups.set(pin.subjectId, list)
+    }
+    for (const [subjectId, list] of groups) {
+      const before = pins.filter((p) => p.subjectId === subjectId).map((p) => p.id)
+      const after = list.map((p) => p.id)
+      if (after.join() !== before.join()) void useVault.getState().reorderPins(subjectId, after)
+    }
   }
 
   return (
     <Reorder.Group axis="y" values={order} onReorder={setOrder} className="thin-scrollbar flex-1 space-y-2 overflow-y-auto p-3">
       {order.map((p) => (
-        <PinRow key={p.id} pin={p} siblings={pins} onDrop={commit} />
+        <PinRow key={p.id} pin={p} siblings={pins.filter((x) => x.subjectId === p.subjectId)} onDrop={commit} />
       ))}
     </Reorder.Group>
   )

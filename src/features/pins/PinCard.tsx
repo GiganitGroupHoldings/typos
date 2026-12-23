@@ -1,10 +1,11 @@
-import { Globe, Link2 } from "lucide-react"
+import { ChevronRight, Globe, Link2 } from "lucide-react"
 import { useState } from "react"
 import { subjectIcons } from "@/features/subjects/visuals"
 import { pinFavicon, pinUrl } from "@/lib/pins"
 import { Tex } from "@/lib/Tex"
 import { cn } from "@/lib/utils"
 import type { Pin } from "@/types"
+import { PinMarkdown } from "./PinRichText"
 
 export function PinLinkIcon({ icon, url, large = false }: Pick<Pin, "icon" | "url"> & { large?: boolean }) {
   const favicon = icon === "favicon" || !icon ? pinFavicon(url) : undefined
@@ -67,7 +68,23 @@ export function PinBody({ pin, size = "md", hideTitle = false }: { pin: Pin; siz
           <Tex tex={pin.tex} block />
         </div>
       )}
-      {pin.text && <p className="text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{pin.text}</p>}
+      {pin.text && <PinMarkdown text={pin.text} className="mt-1 text-[13px] text-muted-foreground" />}
+      {!!pin.hints?.length && (
+        <details className="mt-2 text-[13px]" onClick={(event) => event.stopPropagation()}>
+          <summary className="flex cursor-pointer list-none items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
+            <ChevronRight className="size-3.5" />
+            {`Подсказки (${pin.hints.length})`}
+          </summary>
+          <div className="mt-1.5 space-y-2 border-l-2 pl-2.5">
+            {pin.hints.map((hint, index) => (
+              <div key={index}>
+                <div className="text-[12px] font-semibold">{hint.title}</div>
+                <PinMarkdown text={hint.text} className="text-[12px] text-muted-foreground" />
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
     </>
   )
 }

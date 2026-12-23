@@ -854,4 +854,14 @@ export const en: Readonly<Record<string, string>> = {
   "Выбери другую папку для объединения.": "Choose another folder to group with.",
   "Папка создана на главном экране. Попробуй добавить её в общую папку ещё раз.":
     "The folder was created on the home screen. Try adding it to the group again.",
+  "Модель указала неверные блоки для закрепа. Попробуй ещё раз.": "The model pointed to invalid blocks for the card. Try again.",
+  "Модель вернула пустой закреп. Попробуй ещё раз.": "The model returned an empty card. Try again.",
+  "Создано закрепов: {0}.": "Cards created: {0}.",
+  Подсказки: "Hints",
+  Подсказка: "Hint",
+  "Название подсказки": "Hint title",
+  "Удалить подсказку": "Delete hint",
+  "Текст подсказки": "Hint text",
+  "Ещё подсказка": "Next hint",
+  "Текст закрепа": "Card text",
 }

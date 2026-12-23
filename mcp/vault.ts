@@ -5,7 +5,7 @@ import { normalizeMarkdownMath } from "@/editor/texImport"
 import { boardText } from "@/features/boards/model"
 import { SUBJECT_COLOR_IDS } from "@/lib/subjectPalette"
 import { basename, joinPath, type VaultAdapter } from "@/storage/VaultAdapter"
-import type { Board, Note, Subject, SubjectColor, SubjectIcon, Tool, ToolIcon } from "@/types"
+import type { Board, Note, PinHint, Subject, SubjectColor, SubjectIcon, Tool, ToolIcon } from "@/types"
 import { genId, NOTES_DIR, SUBFOLDERS_DIR } from "@/vault/format"
 import * as repo from "@/vault/repo"
 import { boardForModel, editBoard, type BoardEdit } from "./boards"
@@ -22,6 +22,14 @@ const subtree = (subjects: Subject[], root: Subject) =>
 const projectInfo = (tool: Tool) => ({ id: tool.id, name: tool.name, kind: tool.kind, file: basename(tool.path) })
 
 export type UpdateMode = "replace" | "append" | "replace_section"
+
+type NoteSnapshot = {
+  id: string
+  subject: string
+  title: string
+  path: string
+  updated: string
+} & Record<string, unknown>
 
 export class StudyVault {
   readonly a: VaultAdapter
@@ -127,6 +135,7 @@ export class StudyVault {
           title: p.title,
           tex: p.tex,
           text: p.text,
+          hints: p.hints,
           order: p.order,
           kind: p.kind,
           quiz: p.quiz,
@@ -141,11 +150,19 @@ export class StudyVault {
     }
   }
 
-  async readNote(id: string) {
+  async readNote(id: string): Promise<NoteSnapshot & { markdown: string }>
+  async readNote(id: string, options: { blocks: true }): Promise<NoteSnapshot & { blocks: { id: number; markdown: string }[] }>
+  async readNote(
+    id: string,
+    options?: { blocks?: boolean },
+  ): Promise<NoteSnapshot & { markdown?: string; blocks?: { id: number; markdown: string }[] }>
+  async readNote(id: string, options: { blocks?: boolean } = {}) {
     const d = await this.load()
     const n = this.note(d, id)
     const s = d.subjects.find((x) => x.id === n.subjectId)!
-    return { id: n.id, subject: s.name, title: n.title, path: n.path, updated: n.updated, ...n.meta, markdown: n.body }
+    const meta: NoteSnapshot = { id: n.id, subject: s.name, title: n.title, path: n.path, updated: n.updated, ...n.meta }
+    if (options.blocks) return { ...meta, blocks: markdownBlocks(n.body).map((markdown, index) => ({ id: index + 1, markdown })) }
+    return { ...meta, markdown: n.body }
   }
 
   async readProject(id: string, options: ProjectReadOptions) {
@@ -236,13 +253,49 @@ export class StudyVault {
     return rel
   }
 
+  async listPins(input: { subject: string; recursive?: boolean }) {
+    const d = await this.load()
+    const s = this.subject(d, input.subject)
+    const ids = input.recursive ? subtree(d.subjects, s) : new Set([s.id])
+    const folders = new Map(d.subjects.map((folder) => [folder.id, folderPath(folder)]))
+    return d.pins
+      .filter((p) => ids.has(p.subjectId))
+      .sort((x, y) => x.order - y.order || x.title.localeCompare(y.title, "ru"))
+      .map((p) => ({ id: p.id, title: p.title, kind: p.kind ?? "content", order: p.order, folderPath: folders.get(p.subjectId) }))
+  }
+
   async createPin(input: { subject: string } & repo.PinInput) {
     const d = await this.load()
     const s = this.subject(d, input.subject)
-    const warnings = checkPin(input.tex, input.text)
+    const warnings = checkPin(input.tex, input.text, input.hints)
     const order = Math.max(-1, ...d.pins.filter((p) => p.subjectId === s.id).map((p) => p.order)) + 1
     const p = await repo.createPin(this.a, s, input, order)
     return { id: p.id, path: p.path, warnings }
+  }
+
+  async createPins(input: { subject: string; pins: PinDraft[] }) {
+    const d = await this.load()
+    const s = this.subject(d, input.subject)
+    let order = Math.max(-1, ...d.pins.filter((p) => p.subjectId === s.id).map((p) => p.order)) + 1
+    const ids: string[] = []
+    const warnings: string[] = []
+    for (const draft of input.pins) {
+      const { fromBlocks, ...pin } = draft
+      if (fromBlocks) {
+        const note = this.note(d, fromBlocks.noteId)
+        const blocks = markdownBlocks(note.body)
+        const from = fromBlocks.fromBlock
+        const to = fromBlocks.toBlock ?? from
+        if (from < 1 || to < from || to > blocks.length)
+          throw new Error(`Неверный диапазон блоков ${from}..${to} у конспекта «${note.title}»: всего блоков ${blocks.length}.`)
+        pin.text = [pin.text?.trim(), blocks.slice(from - 1, to).join("\n\n")].filter(Boolean).join("\n\n")
+      }
+      if (!pin.text && !pin.tex && pin.kind !== "link") throw new Error(`У закрепа «${pin.title}» нет текста: передай text или fromBlocks.`)
+      warnings.push(...checkPin(pin.tex, pin.text, pin.hints).map((w) => `${pin.title}: ${w}`))
+      const created = await repo.createPin(this.a, s, pin, order++)
+      ids.push(created.id)
+    }
+    return { created: ids.length, ids, warnings }
   }
 
   async updatePin(input: { id: string } & Partial<repo.PinInput>) {
@@ -253,13 +306,14 @@ export class StudyVault {
       title: input.title ?? p.title,
       tex: input.tex ?? p.tex,
       text: input.text ?? p.text,
+      hints: input.hints ?? p.hints,
       kind: input.kind ?? p.kind,
       quiz: input.quiz ?? p.quiz,
       url: input.url ?? p.url,
       icon: input.icon ?? p.icon,
     }
     const saved = await repo.updatePin(this.a, p, next)
-    return { id: saved.id, path: saved.path, warnings: checkPin(next.tex, next.text) }
+    return { id: saved.id, path: saved.path, warnings: checkPin(next.tex, next.text, next.hints) }
   }
 
   async importTool(input: { subject: string; name: string; html: string; icon?: ToolIcon }) {
@@ -330,7 +384,10 @@ export class StudyVault {
       hits.push({ kind, id, subject: folder?.name, folderPath: folder && folderPath(folder), title, snippet, score })
     }
     for (const n of d.notes) consider("note", n.id, n.subjectId, n.title, n.body)
-    for (const p of d.pins) consider("pin", p.id, p.subjectId, p.title, `${p.tex ?? ""}\n${p.text ?? ""}`)
+    for (const p of d.pins) {
+      const hints = (p.hints ?? []).map((hint) => `${hint.title}\n${hint.text}`).join("\n")
+      consider("pin", p.id, p.subjectId, p.title, `${p.tex ?? ""}\n${p.text ?? ""}\n${hints}`)
+    }
     for (const b of d.boards) consider("board", b.id, b.subjectId, b.name, boardText(b.data))
     for (const t of d.tools) consider("project", t.id, t.subjectId, t.name, basename(t.path))
     return hits.sort((x, y) => y.score - x.score).slice(0, input.limit ?? 20)
@@ -418,11 +475,38 @@ function checkBoard(data: { nodes: { id: string; text?: string }[] }, ids: strin
   return data.nodes.filter((n) => ids.includes(n.id) && n.text).flatMap((n) => checkMarkdown(n.text!).map((w) => `Узел ${n.id}: ${w}`))
 }
 
-function checkPin(tex?: string, text?: string): string[] {
+function checkPin(tex?: string, text?: string, hints?: PinHint[]): string[] {
   const w: string[] = []
   if (tex) w.push(...checkMarkdown(`$$\n${tex}\n$$`))
-  if (text?.includes("$")) w.push("Поле text содержит обычный текст и не отображает формулы. Передай формулу в tex.")
+  if (text) w.push(...checkMarkdown(text))
+  for (const hint of hints ?? []) w.push(...checkMarkdown(hint.text).map((warning) => `Подсказка «${hint.title}»: ${warning}`))
   return w
+}
+
+export interface PinDraft extends repo.PinInput {
+  fromBlocks?: { noteId: string; fromBlock: number; toBlock?: number }
+}
+
+/** Делит Markdown конспекта на блоки по пустым строкам вне ограждённых блоков кода. */
+export function markdownBlocks(markdown: string): string[] {
+  const blocks: string[] = []
+  let current: string[] = []
+  let fence = false
+  const flush = () => {
+    const text = current.join("\n").trim()
+    if (text) blocks.push(text)
+    current = []
+  }
+  for (const line of markdown.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    if (!fence && !line.trim()) {
+      flush()
+      continue
+    }
+    current.push(line)
+  }
+  flush()
+  return blocks
 }
 
 async function loadImage(source: string, files: LocalFiles): Promise<Buffer> {

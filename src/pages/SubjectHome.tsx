@@ -28,7 +28,7 @@ import {
   useCreateBoard,
   useCreateNote,
   useNotesOf,
-  usePinsOf,
+  usePinsOfTree,
   useRootSubject,
   useSubject,
   useSubjects,
@@ -48,9 +48,11 @@ export function SubjectHome() {
   const root = useRootSubject(subjectId)
   const homeFolder = useVault((s) => s.homeFolders?.find((folder) => folder.subjectIds.includes(root?.id ?? "")))
   const responsiveAccent = useUi((s) => s.responsiveAccent)
-  const folders = useSubjects().filter((folder) => folder.parentId === subjectId)
+  const subjects = useSubjects()
+  const folders = subjects.filter((folder) => folder.parentId === subjectId)
   const notes = useNotesOf(subjectId)
-  const pins = usePinsOf(subjectId)
+  const pins = usePinsOfTree(subjectId)
+  const pinFolder = (id: string) => (id === subjectId ? undefined : subjects.find((s) => s.id === id)?.name)
   const tools = useToolsOf(subjectId)
   const boards = useBoardsOf(subjectId)
   const createNote = useCreateNote()
@@ -91,6 +93,62 @@ export function SubjectHome() {
             <SubjectActions subject={subject} />
           </div>
         </header>
+        <section className="mb-5 rounded-2xl border bg-background p-3">
+          <header className="mb-2 flex items-center gap-2 text-[13px] font-semibold tracking-wide text-muted-foreground uppercase [&>svg]:size-4 [&>svg]:text-(--subject)">
+            <Pin />
+            <span className="flex-1">{translate("Закреп")}</span>
+            <Button size="sm" variant="ghost" onClick={() => openPinEditor({ subjectId: subject.id })}>
+              <Plus /> {translate("Закреп")}
+            </Button>
+          </header>
+          {pins.length ? (
+            <>
+              <ul className="space-y-2">
+                {pins.slice(0, PINS_PREVIEW).map((p) => (
+                  <li key={p.id}>
+                    {pinFolder(p.subjectId) && <div className="mb-0.5 text-[11px] text-muted-foreground">{pinFolder(p.subjectId)}</div>}
+                    {p.kind === "link" ? (
+                      <div className="rounded-xl border bg-background px-3 py-2">
+                        <PinBody pin={p} size="sm" />
+                      </div>
+                    ) : (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openWindow("pin", p.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault()
+                            openWindow("pin", p.id)
+                          }
+                        }}
+                        className="w-full cursor-pointer rounded-xl border bg-background px-3 py-2 text-left outline-none transition-colors duration-(--dur-fast) hover:border-(--subject)/40 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <PinBody pin={p} size="sm" />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {pins.length > PINS_PREVIEW && (
+                  <Button size="sm" variant="ghost" onClick={() => setPinsOpen(true)}>
+                    {translate("Ещё")} {pins.length - PINS_PREVIEW}
+                  </Button>
+                )}
+                {pins.some(isQuizPin) && (
+                  <Button size="sm" variant="outline" asChild>
+                    <Link to={`/s/${subject.id}/review`} viewTransition>
+                      <GraduationCap /> {translate("Повторение")}
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">{translate("Нет закрепов")}</p>
+          )}
+        </section>
         {contents}
       </motion.div>
     )
@@ -145,18 +203,26 @@ export function SubjectHome() {
               <ul className="space-y-2">
                 {pins.slice(0, PINS_PREVIEW).map((p) => (
                   <li key={p.id}>
+                    {pinFolder(p.subjectId) && <div className="mb-0.5 text-[11px] text-muted-foreground">{pinFolder(p.subjectId)}</div>}
                     {p.kind === "link" ? (
                       <div className="rounded-xl border bg-background px-3 py-2">
                         <PinBody pin={p} size="sm" />
                       </div>
                     ) : (
-                      <button
-                        type="button"
+                      <div
+                        role="button"
+                        tabIndex={0}
                         onClick={() => openWindow("pin", p.id)}
-                        className="w-full rounded-xl border bg-background px-3 py-2 text-left outline-none transition-colors duration-(--dur-fast) hover:border-(--subject)/40 focus-visible:ring-2 focus-visible:ring-ring"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault()
+                            openWindow("pin", p.id)
+                          }
+                        }}
+                        className="w-full cursor-pointer rounded-xl border bg-background px-3 py-2 text-left outline-none transition-colors duration-(--dur-fast) hover:border-(--subject)/40 focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <PinBody pin={p} size="sm" />
-                      </button>
+                      </div>
                     )}
                   </li>
                 ))}

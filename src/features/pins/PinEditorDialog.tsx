@@ -1,3 +1,4 @@
+import { Plus, Trash2 } from "lucide-react"
 import { motion } from "motion/react"
 import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { toast } from "sonner"
@@ -17,6 +18,7 @@ import { cn } from "@/lib/utils"
 import type { Pin } from "@/types"
 import { useVault } from "@/vault/store"
 import { PinLinkIcon } from "./PinCard"
+import { PinRichTextField } from "./PinRichText"
 
 interface Target {
   subjectId: string
@@ -42,7 +44,7 @@ export function PinEditorDialog() {
       <DialogContent
         surface="liquid"
         aria-describedby={undefined}
-        className="flex h-[min(640px,90dvh)] flex-col overflow-hidden sm:max-w-lg"
+        className="flex h-[min(760px,92dvh)] flex-col overflow-hidden sm:max-w-2xl"
       >
         {target && <PinForm key={`${target.pinId ?? "new"}-${target.subjectId}`} target={target} pin={pin} />}
       </DialogContent>
@@ -70,6 +72,7 @@ function PinForm({ target, pin }: { target: Target; pin?: Pin }) {
   const [url, setUrl] = useState(pin?.url ?? "")
   const [icon, setIcon] = useState<Pin["icon"]>(pin?.icon ?? "favicon")
   const [quiz, setQuiz] = useState(pin ? isQuizPin(pin) : true)
+  const [hints, setHints] = useState(() => (pin?.hints ?? []).map((hint) => ({ id: randId(), ...hint })))
   const [busy, setBusy] = useState(false)
   const validUrl = pinUrl(url)
 
@@ -82,6 +85,9 @@ function PinForm({ target, pin }: { target: Target; pin?: Pin }) {
         title,
         tex: mode === "formula" ? tex : "",
         text: link ? "" : text,
+        hints: link
+          ? undefined
+          : hints.map(({ title, text }) => ({ title: title.trim(), text: text.trim() })).filter((hint) => hint.title && hint.text),
         kind: link ? ("link" as const) : mode === "formula" ? ("formula" as const) : ("content" as const),
         quiz: mode === "formula" && quiz,
         url: link ? validUrl : undefined,
@@ -255,21 +261,63 @@ function PinForm({ target, pin }: { target: Target; pin?: Pin }) {
                 </>
               )}
               <div>
-                <label htmlFor={`pin-text-${mode}`} className="mb-1 block text-[13px] font-medium">
-                  {translate("Пояснение")}
-                </label>
-                <textarea
-                  id={`pin-text-${mode}`}
+                <div className="mb-1 text-[13px] font-medium">{translate("Пояснение")}</div>
+                <PinRichTextField
                   value={text}
-                  onChange={(event) => setText(event.target.value)}
-                  rows={mode === "text" ? 4 : 2}
+                  onChange={setText}
+                  ariaLabel={translate("Пояснение")}
                   placeholder={
                     mode === "formula"
                       ? translate("Что означает формула и когда её применять")
                       : translate("Определение, памятка, полезная информация…")
                   }
-                  className="w-full resize-y rounded-lg border bg-background px-3 py-2 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium">{translate("Подсказки")}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setHints((current) => [...current, { id: randId(), title: "", text: "" }])}
+                  >
+                    <Plus /> {translate("Подсказка")}
+                  </Button>
+                </div>
+                {hints.map((hint) => (
+                  <div key={hint.id} className="space-y-2 rounded-lg border p-2">
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={hint.title}
+                        onChange={(event) =>
+                          setHints((current) =>
+                            current.map((item) => (item.id === hint.id ? { ...item, title: event.target.value } : item)),
+                          )
+                        }
+                        placeholder={translate("Название подсказки")}
+                        maxLength={120}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={translate("Удалить подсказку")}
+                        onClick={() => setHints((current) => current.filter((item) => item.id !== hint.id))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                    <PinRichTextField
+                      value={hint.text}
+                      onChange={(value) =>
+                        setHints((current) => current.map((item) => (item.id === hint.id ? { ...item, text: value } : item)))
+                      }
+                      ariaLabel={translate("Текст подсказки")}
+                      placeholder={translate("Текст подсказки")}
+                    />
+                  </div>
+                ))}
               </div>
               {mode === "formula" && (
                 <>
@@ -294,6 +342,8 @@ function PinForm({ target, pin }: { target: Target; pin?: Pin }) {
     </form>
   )
 }
+
+const randId = () => Math.random().toString(36).slice(2)
 
 function AnimatedPinFields({ mode, tabId, children }: { mode: PinMode; tabId: string; children: ReactNode }) {
   return (

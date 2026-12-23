@@ -8,7 +8,7 @@ import type { PinInput } from "@/vault/repo"
 import type { BoardEdit } from "./boards"
 import { LocalFiles } from "./localFiles"
 import type { ProjectReadOptions } from "./projectText"
-import { StudyVault } from "./vault"
+import { StudyVault, type PinDraft } from "./vault"
 
 const INSTRUCTIONS = `Хранилище учебных конспектов пользователя (приложение TYPOS, как Apple Notes). Предмет = папка; в нём конспекты (Markdown), закреп (текст, необязательный LaTeX и полезные ссылки; quiz — участие в викторине), «Проекты» (HTML-тулзы, PDF, презентации, документы, картинки) и «Доски» (полотна как в Miro: стикеры, карточки, рамки и стрелки).
 
@@ -28,6 +28,7 @@ const INSTRUCTIONS = `Хранилище учебных конспектов п�
 HTML-презентация: оберни слайды в <div data-typos-slides>, каждый слайд — прямой дочерний <section>. Тогда в приложении работает режим презентации послайдово.
 
 Перед записью нескольких конспектов покажи пользователю план (предмет → конспекты). Ответ create/update содержит warnings — если они есть, исправь и обнови конспект.
+Закрепы: карточка с заголовком, rich-Markdown объяснением (таблицы, формулы, HTML-блоки) и необязательными подсказками hints: [{title, text}]. Если пользователь просит сделать закрепы из вопросов конспекта 1в1 — прочитай конспект через read_note с blocks:true и вызови create_pins один раз, передавая в каждой карточке fromBlocks: {noteId, fromBlock, toBlock} вместо перепечатки текста (сервер сам возьмёт Markdown блоков). Поле text используй только для нового или изменённого текста. Перед созданием при необходимости посмотри уже существующие карточки через list_pins.
 При переносе из документов передавай source (ссылка на оригинал): повторный перенос обновит тот же конспект, а не создаст дубль.
 Удалять насовсем нельзя — trash кладёт в корзину приложения (30 дней).`
 
@@ -122,8 +123,14 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
 
   server.registerTool(
     "read_note",
-    { title: "Прочитать конспект", description: "Markdown конспекта целиком.", inputSchema: { id: z.string() }, annotations: read },
-    run(({ id }: { id: string }) => vault.readNote(id)),
+    {
+      title: "Прочитать конспект",
+      description:
+        "Markdown конспекта целиком. blocks: true возвращает блоки с id (для fromBlocks в create_pins) вместо одного markdown — удобно для больших конспектов и копирования 1в1.",
+      inputSchema: { id: z.string(), blocks: z.boolean().optional().describe("Вернуть блоки с id вместо общего markdown") },
+      annotations: read,
+    },
+    run(({ id, blocks }: { id: string; blocks?: boolean }) => (blocks ? vault.readNote(id, { blocks: true }) : vault.readNote(id))),
   )
 
   server.registerTool(
@@ -137,7 +144,7 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
         startPage: z.number().int().min(1).optional().describe("Начальная страница PDF (по умолчанию 1)"),
         pageCount: z.number().int().min(1).max(20).optional().describe("Сколько страниц PDF прочитать (по умолчанию 5)"),
         offset: z.number().int().min(0).optional().describe("Смещение в тексте DOCX или на начальной странице PDF"),
-        maxChars: z.number().int().min(1).max(50_000).optional().describe("Предельное число символов текста (по умолчанию 16000)"),
+        maxChars: z.number().int().min(1).max(100_000).optional().describe("Предельное число символов текста (по умолчанию 32000)"),
       },
       annotations: read,
     },
@@ -196,37 +203,83 @@ export function createMcpServer(adapter: VaultAdapter, remote = false, files = n
     run((a: { subject: string; source: string; alt?: string }) => vault.addImage(a)),
   )
 
+  const pinHint = z.object({ title: z.string().min(1), text: z.string().describe("Markdown подсказки") })
+  const pinFields = {
+    title: z.string().min(1),
+    tex: z.string().optional().describe("LaTeX без $: «\\det A = ad - bc»"),
+    text: z.string().optional().describe("Rich-Markdown объяснения: таблицы, формулы, HTML-блоки"),
+    hints: z.array(pinHint).optional().describe("Подсказки карточки: название + Markdown"),
+    kind: z.enum(["content", "formula", "link"]).optional(),
+    quiz: z.boolean().optional().describe("Включать в викторину; по умолчанию да, кроме ссылок"),
+    url: z.string().optional().describe("Адрес сайта для ссылки"),
+    icon: z.enum(["favicon", ...SUBJECT_ICON_IDS]).optional(),
+  }
+
+  server.registerTool(
+    "list_pins",
+    {
+      title: "Закрепы предмета",
+      description: "Краткий список закрепов (id, название, вид, порядок, папка) без текста — чтобы проверить, что уже есть.",
+      inputSchema: {
+        subject,
+        recursive: z.boolean().optional().describe("Включить вложенные подпапки"),
+      },
+      annotations: read,
+    },
+    run((a: { subject: string; recursive?: boolean }) => vault.listPins(a)),
+  )
+
   server.registerTool(
     "create_pin",
     {
       title: "Карточка в закреп",
       description:
-        "Закреп предмета: текст, необязательный LaTeX или ссылка (kind: link, url). quiz включает карточку в викторину, ссылки не участвуют.",
-      inputSchema: {
-        subject,
-        title: z.string().min(1),
-        tex: z.string().optional().describe("LaTeX без $: «\\det A = ad - bc»"),
-        text: z.string().optional().describe("Текст закрепа"),
-        kind: z.enum(["content", "formula", "link"]).optional(),
-        quiz: z.boolean().optional().describe("Включать в викторину; по умолчанию да, кроме ссылок"),
-        url: z.string().optional().describe("Адрес сайта для ссылки"),
-        icon: z.enum(["favicon", ...SUBJECT_ICON_IDS]).optional(),
-      },
+        "Закреп предмета: rich-Markdown текст, необязательный LaTeX, подсказки или ссылка (kind: link, url). quiz включает карточку в викторину, ссылки не участвуют.",
+      inputSchema: { subject, ...pinFields },
       annotations: write,
     },
     run((a: { subject: string } & PinInput) => vault.createPin(a)),
   )
 
   server.registerTool(
+    "create_pins",
+    {
+      title: "Создать закрепы пачкой",
+      description:
+        "Создаёт несколько закрепов в предмете за один вызов. Для копирования фрагмента конспекта 1в1 не перепечатывай текст: укажи fromBlocks: {noteId, fromBlock, toBlock} (блоки из read_note с blocks:true) — сервер сам возьмёт Markdown с таблицами и HTML. text — только для нового текста; hints — подсказки. Возвращает количество, id и warnings.",
+      inputSchema: {
+        subject,
+        pins: z
+          .array(
+            z.object({
+              ...pinFields,
+              title: z.string().min(1),
+              fromBlocks: z
+                .object({ noteId: z.string().min(1), fromBlock: z.number().int().min(1), toBlock: z.number().int().min(1).optional() })
+                .optional()
+                .describe("Скопировать текст из блоков конспекта вместо перепечатки"),
+            }),
+          )
+          .min(1)
+          .max(100),
+      },
+      annotations: write,
+    },
+    run((a: { subject: string; pins: PinDraft[] }) => vault.createPins(a)),
+  )
+
+  server.registerTool(
     "update_pin",
     {
       title: "Изменить карточку",
-      description: "Меняет содержимое, ссылку, иконку или участие закрепа в викторине. Поля, которые не переданы, остаются без изменений.",
+      description:
+        "Меняет содержимое, подсказки, ссылку, иконку или участие закрепа в викторине. Поля, которые не переданы, остаются без изменений.",
       inputSchema: {
         id: z.string(),
         title: z.string().optional(),
         tex: z.string().optional(),
         text: z.string().optional(),
+        hints: z.array(pinHint).optional(),
         kind: z.enum(["content", "formula", "link"]).optional(),
         quiz: z.boolean().optional(),
         url: z.string().optional(),

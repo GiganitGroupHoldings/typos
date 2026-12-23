@@ -33,10 +33,9 @@ import { openToolDialog } from "@/features/tools/ToolDialog"
 import { plural, relativeTime } from "@/lib/format"
 import { listItem, listParent, spring } from "@/lib/motion"
 import { templates } from "@/lib/templates"
-import { Tex } from "@/lib/Tex"
 import { cn } from "@/lib/utils"
 import type { Subject, SubjectTab } from "@/types"
-import { useBoardsOf, useCreateBoard, useCreateNote, useNotesOf, usePinsOf, useSubject, useToolsOf } from "@/vault/hooks"
+import { useBoardsOf, useCreateBoard, useCreateNote, useNotesOf, usePinsOfTree, useSubject, useSubjects, useToolsOf } from "@/vault/hooks"
 
 const tabs: { id: SubjectTab; label: string }[] = [
   { id: "notes", label: "Конспекты" },
@@ -148,11 +147,12 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
   const { subjectId, noteId, toolId, boardId } = useParams()
   const subject = useSubject(subjectId)
   const notes = useNotesOf(subjectId)
-  const pins = usePinsOf(subjectId)
+  const pins = usePinsOfTree(subjectId)
   const tools = useToolsOf(subjectId)
   const boards = useBoardsOf(subjectId)
+  const subjects = useSubjects()
   const currentTab = useCurrentTab()
-  const tab = subject?.parentId ? "notes" : currentTab
+  const tab = currentTab
   const [, setParams] = useSearchParams()
   const openWindow = useUi((s) => s.openWindow)
   const windows = useUi((s) => s.windows)
@@ -174,27 +174,23 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
         <CreateButton subject={subject} tab={tab} />
       </header>
 
-      {!subject.parentId && (
-        <div role="tablist" aria-label={translate("Разделы предмета")} className="liquid-2 mx-4 mb-2 flex rounded-xl p-1">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setParams({ tab: t.id })}
-              className={cn(
-                "relative flex-1 rounded-lg py-1.5 text-[13px] font-medium transition-colors duration-(--dur-fast) outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                tab === t.id ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {tab === t.id && (
-                <motion.span layoutId="tab-pill" transition={spring} className="liquid-active absolute inset-0 rounded-lg" />
-              )}
-              <span className="relative">{translate(t.label)}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <div role="tablist" aria-label={translate("Разделы предмета")} className="liquid-2 mx-4 mb-2 flex rounded-xl p-1">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setParams({ tab: t.id })}
+            className={cn(
+              "relative flex-1 rounded-lg py-1.5 text-[13px] font-medium transition-colors duration-(--dur-fast) outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              tab === t.id ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {tab === t.id && <motion.span layoutId="tab-pill" transition={spring} className="liquid-active absolute inset-0 rounded-lg" />}
+            <span className="relative">{translate(t.label)}</span>
+          </button>
+        ))}
+      </div>
 
       <motion.ul
         key={`${subject.id}-${tab}`}
@@ -235,35 +231,39 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
         {tab === "pins" &&
           pins.map((p) => {
             const floating = windows.some((w) => w.id === `pin:${p.id}`)
+            const folder = p.subjectId !== subject.id ? subjects.find((s) => s.id === p.subjectId)?.name : undefined
             return (
               <motion.li key={p.id} variants={listItem} className="group relative">
                 {p.kind === "link" ? (
                   <div className="rounded-lg py-2.5 pr-10 pl-3">
+                    {folder && <div className="mb-0.5 text-[11px] text-muted-foreground">{folder}</div>}
                     <PinBody pin={p} />
                   </div>
                 ) : (
-                  <button
+                  <div
                     data-ui-hover="sidebar-row"
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => openWindow("pin", p.id)}
-                    className="w-full rounded-lg py-2.5 pr-10 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault()
+                        openWindow("pin", p.id)
+                      }
+                    }}
+                    className="w-full cursor-pointer rounded-lg py-2.5 pr-10 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    {folder && <div className="text-[11px] text-muted-foreground">{folder}</div>}
                     <div className="flex items-center gap-2">
                       <span className="flex-1 truncate text-[14px] font-semibold">{p.title}</span>
                       {floating && <Maximize2 aria-label={translate("Открыто в окне")} className="size-3.5 text-highlight" />}
                     </div>
-                    {p.tex && (
-                      <div className="mt-1 overflow-hidden text-[13px] text-muted-foreground">
-                        <Tex tex={p.tex} className="block truncate" />
-                      </div>
-                    )}
-                    {p.text && <p className="mt-1 line-clamp-2 text-[13px] text-muted-foreground">{p.text}</p>}
-                    <span className="sr-only">{translate("Открыть в плавающем окне")}</span>
-                  </button>
+                    <PinBody pin={p} hideTitle />
+                  </div>
                 )}
                 <PinActions
                   pin={p}
-                  siblings={pins}
+                  siblings={pins.filter((x) => x.subjectId === p.subjectId)}
                   className="absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
                 />
               </motion.li>

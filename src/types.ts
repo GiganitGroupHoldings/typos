@@ -79,6 +79,11 @@ export interface Note {
   mapText?: string
 }
 
+export interface PinHint {
+  title: string
+  text: string
+}
+
 export interface Pin {
   id: string
   subjectId: string
@@ -86,6 +91,7 @@ export interface Pin {
   title: string
   tex?: string
   text?: string
+  hints?: PinHint[]
   order: number
   kind?: "content" | "formula" | "link"
   quiz?: boolean

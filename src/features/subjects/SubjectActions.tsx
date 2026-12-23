@@ -41,11 +41,9 @@ export function SubjectActions({ subject }: { subject: Subject }) {
         <DropdownMenuItem onSelect={() => openNewSubfolder(subject.id)}>
           <FolderPlus /> {translate("Новая подпапка")}
         </DropdownMenuItem>
-        {!subject.parentId && (
-          <DropdownMenuItem onSelect={() => navigate(`/s/${subject.id}/review`)}>
-            <GraduationCap /> {translate("Повторение закрепа")}
-          </DropdownMenuItem>
-        )}
+        <DropdownMenuItem onSelect={() => navigate(`/s/${subject.id}/review`)}>
+          <GraduationCap /> {translate("Повторение закрепа")}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openEditSubject(subject.id)}>
           <Pencil /> {translate(subject.parentId ? "Переименовать папку" : "Изменить")}
         </DropdownMenuItem>

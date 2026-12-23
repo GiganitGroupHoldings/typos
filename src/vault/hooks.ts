@@ -32,6 +32,24 @@ export const useBoard = (id?: string) => useVault((s) => s.boards.find((x) => x.
 export const useNotesOf = (subjectId?: string) =>
   useVault(useShallow((s) => s.notes.filter((n) => n.subjectId === subjectId).sort(byUpdated)))
 export const usePinsOf = (subjectId?: string) => useVault(useShallow((s) => s.pins.filter((p) => p.subjectId === subjectId)))
+export const usePinsOfTree = (subjectId?: string) =>
+  useVault(
+    useShallow((s) => {
+      if (!subjectId) return []
+      const ids = new Set<string>([subjectId])
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const subject of s.subjects) {
+          if (subject.parentId && ids.has(subject.parentId) && !ids.has(subject.id)) {
+            ids.add(subject.id)
+            changed = true
+          }
+        }
+      }
+      return s.pins.filter((p) => ids.has(p.subjectId))
+    }),
+  )
 export const useToolsOf = (subjectId?: string) => useVault(useShallow((s) => s.tools.filter((t) => t.subjectId === subjectId)))
 export const useBoardsOf = (subjectId?: string) => useVault(useShallow((s) => s.boards.filter((b) => b.subjectId === subjectId)))
 export const useRecentNotes = (limit = 5) => useVault(useShallow((s) => [...s.notes].sort(byUpdated).slice(0, limit)))
