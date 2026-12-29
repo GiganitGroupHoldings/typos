@@ -1,7 +1,7 @@
-import { GripVertical, Maximize2, Plus, X } from "lucide-react"
+import { GraduationCap, GripVertical, Maximize2, Plus, X } from "lucide-react"
 import { AnimatePresence, motion, Reorder, useDragControls } from "motion/react"
 import { useEffect, useState } from "react"
-import { useParams } from "react-router"
+import { Link, useParams } from "react-router"
 import { translate, useLanguage } from "@/app/i18n"
 import { useUi } from "@/app/store"
 import { Button } from "@/components/ui/Button"
@@ -9,6 +9,7 @@ import { useLiquidLens } from "@/components/ui/LiquidLens"
 import { CARD_LENS } from "@/components/ui/liquidLensOptions"
 import { useIsMobile } from "@/hooks/useIsMobile"
 import { dur, easeIn, springSoft } from "@/lib/motion"
+import { isQuizPin } from "@/lib/pins"
 import { cn } from "@/lib/utils"
 import type { Pin } from "@/types"
 import { usePinsOfTree, useSubject } from "@/vault/hooks"
@@ -56,6 +57,13 @@ export function PinsDrawer() {
           <div aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border md:hidden" />
           <header className="flex items-center gap-1 border-b py-2 pr-2 pl-4">
             <h2 className="flex-1 truncate text-sm font-semibold">{subject ? subject.name : translate("Закреп")}</h2>
+            {subject && pins.some(isQuizPin) && (
+              <Button variant="ghost" size="icon-sm" asChild aria-label={translate("Викторина")} title={translate("Викторина")}>
+                <Link to={`/s/${subject.id}/review`} onClick={() => setOpen(false)}>
+                  <GraduationCap />
+                </Link>
+              </Button>
+            )}
             {subject && (
               <Button
                 variant="ghost"
@@ -139,7 +147,7 @@ function PinRow({ pin, siblings, onDrop }: { pin: Pin; siblings: Pin[]; onDrop: 
           layoutId={`pin-${pin.id}`}
           transition={springSoft}
           onDoubleClick={() => openPinEditor({ subjectId: pin.subjectId, pinId: pin.id })}
-          className={cn("group relative py-3", pin.kind === "link" ? "pr-14" : "rounded-xl border bg-background pr-9 pl-7")}
+          className={cn("group relative rounded-xl py-3", pin.kind === "link" ? "pr-14" : "pr-9 pl-7 hover:bg-accent")}
         >
           <button
             type="button"
@@ -152,7 +160,17 @@ function PinRow({ pin, siblings, onDrop }: { pin: Pin; siblings: Pin[]; onDrop: 
           >
             <GripVertical className="size-4" />
           </button>
-          <PinBody pin={pin} size={pin.kind === "link" ? "lg" : "md"} />
+          {pin.kind === "link" ? (
+            <PinBody pin={pin} />
+          ) : (
+            <button
+              type="button"
+              onClick={() => openWindow("pin", pin.id)}
+              className="block min-h-9 w-full rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PinBody pin={pin} compact />
+            </button>
+          )}
           <div className="absolute top-2 right-1.5 flex flex-col gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100 focus-within:opacity-100">
             <PinActions pin={pin} siblings={siblings} />
             <Button

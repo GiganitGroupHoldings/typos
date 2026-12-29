@@ -39,7 +39,17 @@ export function PinLinkIcon({ icon, url, large = false }: Pick<Pin, "icon" | "ur
   )
 }
 
-export function PinBody({ pin, size = "md", hideTitle = false }: { pin: Pin; size?: "sm" | "md" | "lg"; hideTitle?: boolean }) {
+export function PinBody({
+  pin,
+  size = "md",
+  hideTitle = false,
+  compact = false,
+}: {
+  pin: Pin
+  size?: "sm" | "md" | "lg"
+  hideTitle?: boolean
+  compact?: boolean
+}) {
   if (pin.kind === "link")
     return (
       <a
@@ -60,6 +70,7 @@ export function PinBody({ pin, size = "md", hideTitle = false }: { pin: Pin; siz
         </span>
       </a>
     )
+  if (compact) return <div className="line-clamp-2 text-[14px] leading-snug font-semibold">{pin.title}</div>
   return (
     <>
       {!hideTitle && <div className={cn("font-semibold", size === "sm" ? "text-[13px]" : "text-[14px]")}>{pin.title}</div>}

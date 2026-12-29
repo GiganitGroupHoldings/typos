@@ -89,7 +89,7 @@ function PinForm({ target, pin }: { target: Target; pin?: Pin }) {
           ? undefined
           : hints.map(({ title, text }) => ({ title: title.trim(), text: text.trim() })).filter((hint) => hint.title && hint.text),
         kind: link ? ("link" as const) : mode === "formula" ? ("formula" as const) : ("content" as const),
-        quiz: mode === "formula" && quiz,
+        quiz: !link && quiz,
         url: link ? validUrl : undefined,
         icon,
       }
@@ -319,14 +319,10 @@ function PinForm({ target, pin }: { target: Target; pin?: Pin }) {
                   </div>
                 ))}
               </div>
-              {mode === "formula" && (
-                <>
-                  <label className="flex items-center gap-2 text-[13px]">
-                    <input type="checkbox" checked={quiz} onChange={(e) => setQuiz(e.target.checked)} className="size-4 accent-highlight" />{" "}
-                    {translate("Включать в викторину")}
-                  </label>
-                </>
-              )}
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={quiz} onChange={(e) => setQuiz(e.target.checked)} className="size-4 accent-highlight" />{" "}
+                {translate("Включать в викторину")}
+              </label>
             </>
           )}
         </AnimatedPinFields>

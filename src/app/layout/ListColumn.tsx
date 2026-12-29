@@ -1,4 +1,4 @@
-import { ChevronDown, FileDown, FileUp, LayoutDashboard, Maximize2, Plus, SquarePen } from "lucide-react"
+import { ChevronDown, FileDown, FileUp, GraduationCap, LayoutDashboard, Maximize2, Plus, SquarePen } from "lucide-react"
 import { motion } from "motion/react"
 import { useEffect } from "react"
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
@@ -32,6 +32,7 @@ import { ToolActions } from "@/features/tools/ToolActions"
 import { openToolDialog } from "@/features/tools/ToolDialog"
 import { plural, relativeTime } from "@/lib/format"
 import { listItem, listParent, spring } from "@/lib/motion"
+import { isQuizPin } from "@/lib/pins"
 import { templates } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 import type { Subject, SubjectTab } from "@/types"
@@ -192,6 +193,13 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
         ))}
       </div>
 
+      {tab === "pins" && pins.some(isQuizPin) && (
+        <Button variant="ghost" size="sm" asChild className="mx-4 mb-2">
+          <Link to={`/s/${subject.id}/review`}>
+            <GraduationCap /> {translate("Викторина")}
+          </Link>
+        </Button>
+      )}
       <motion.ul
         key={`${subject.id}-${tab}`}
         variants={listParent}
@@ -255,10 +263,11 @@ function SubjectList({ className, onNavigate }: { className?: string; onNavigate
                   >
                     {folder && <div className="text-[11px] text-muted-foreground">{folder}</div>}
                     <div className="flex items-center gap-2">
-                      <span className="flex-1 truncate text-[14px] font-semibold">{p.title}</span>
+                      <div className="min-w-0 flex-1">
+                        <PinBody pin={p} compact />
+                      </div>
                       {floating && <Maximize2 aria-label={translate("Открыто в окне")} className="size-3.5 text-highlight" />}
                     </div>
-                    <PinBody pin={p} hideTitle />
                   </div>
                 )}
                 <PinActions

@@ -97,6 +97,13 @@ export function SubjectHome() {
           <header className="mb-2 flex items-center gap-2 text-[13px] font-semibold tracking-wide text-muted-foreground uppercase [&>svg]:size-4 [&>svg]:text-(--subject)">
             <Pin />
             <span className="flex-1">{translate("Закреп")}</span>
+            {pins.some(isQuizPin) && (
+              <Button size="sm" variant="ghost" asChild>
+                <Link to={`/s/${subject.id}/review`} viewTransition>
+                  <GraduationCap /> {translate("Викторина")}
+                </Link>
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => openPinEditor({ subjectId: subject.id })}>
               <Plus /> {translate("Закреп")}
             </Button>
@@ -108,7 +115,7 @@ export function SubjectHome() {
                   <li key={p.id}>
                     {pinFolder(p.subjectId) && <div className="mb-0.5 text-[11px] text-muted-foreground">{pinFolder(p.subjectId)}</div>}
                     {p.kind === "link" ? (
-                      <div className="rounded-xl border bg-background px-3 py-2">
+                      <div className="rounded-xl px-3 py-2">
                         <PinBody pin={p} size="sm" />
                       </div>
                     ) : (
@@ -122,9 +129,9 @@ export function SubjectHome() {
                             openWindow("pin", p.id)
                           }
                         }}
-                        className="w-full cursor-pointer rounded-xl border bg-background px-3 py-2 text-left outline-none transition-colors duration-(--dur-fast) hover:border-(--subject)/40 focus-visible:ring-2 focus-visible:ring-ring"
+                        className="w-full cursor-pointer rounded-xl px-3 py-3 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <PinBody pin={p} size="sm" />
+                        <PinBody pin={p} size="sm" compact />
                       </div>
                     )}
                   </li>
@@ -134,13 +141,6 @@ export function SubjectHome() {
                 {pins.length > PINS_PREVIEW && (
                   <Button size="sm" variant="ghost" onClick={() => setPinsOpen(true)}>
                     {translate("Ещё")} {pins.length - PINS_PREVIEW}
-                  </Button>
-                )}
-                {pins.some(isQuizPin) && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link to={`/s/${subject.id}/review`} viewTransition>
-                      <GraduationCap /> {translate("Повторение")}
-                    </Link>
                   </Button>
                 )}
               </div>
@@ -196,7 +196,12 @@ export function SubjectHome() {
           highlight={tab === "pins"}
           title={translate("Закреп")}
           icon={<Pin />}
-          actions={[{ label: translate("Закреп"), icon: <Plus />, onClick: () => openPinEditor({ subjectId: subject.id }) }]}
+          actions={[
+            ...(pins.some(isQuizPin)
+              ? [{ label: translate("Викторина"), icon: <GraduationCap />, onClick: () => void navigate(`/s/${subject.id}/review`) }]
+              : []),
+            { label: translate("Закреп"), icon: <Plus />, onClick: () => openPinEditor({ subjectId: subject.id }) },
+          ]}
         >
           {pins.length ? (
             <>
@@ -205,7 +210,7 @@ export function SubjectHome() {
                   <li key={p.id}>
                     {pinFolder(p.subjectId) && <div className="mb-0.5 text-[11px] text-muted-foreground">{pinFolder(p.subjectId)}</div>}
                     {p.kind === "link" ? (
-                      <div className="rounded-xl border bg-background px-3 py-2">
+                      <div className="rounded-xl px-3 py-2">
                         <PinBody pin={p} size="sm" />
                       </div>
                     ) : (
@@ -219,9 +224,9 @@ export function SubjectHome() {
                             openWindow("pin", p.id)
                           }
                         }}
-                        className="w-full cursor-pointer rounded-xl border bg-background px-3 py-2 text-left outline-none transition-colors duration-(--dur-fast) hover:border-(--subject)/40 focus-visible:ring-2 focus-visible:ring-ring"
+                        className="w-full cursor-pointer rounded-xl px-3 py-3 text-left outline-none transition-colors duration-(--dur-fast) hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <PinBody pin={p} size="sm" />
+                        <PinBody pin={p} size="sm" compact />
                       </div>
                     )}
                   </li>
@@ -231,13 +236,6 @@ export function SubjectHome() {
                 {pins.length > PINS_PREVIEW && (
                   <Button size="sm" variant="ghost" onClick={() => setPinsOpen(true)}>
                     {translate("Ещё")} {pins.length - PINS_PREVIEW}
-                  </Button>
-                )}
-                {pins.some(isQuizPin) && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link to={`/s/${subject.id}/review`} viewTransition>
-                      <GraduationCap /> {translate("Повторение")}
-                    </Link>
                   </Button>
                 )}
               </div>
