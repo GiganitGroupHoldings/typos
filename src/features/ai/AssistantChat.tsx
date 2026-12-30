@@ -1,10 +1,11 @@
 import { Loader2, SendHorizontal, Sparkles } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 import { translate, useLanguage } from "@/app/i18n"
 import { Button } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
 import type { AssistantChat } from "./assistantView"
+import { ChatMarkdown } from "./ChatMarkdown"
 
 /** Чат как в Notion: лента сообщений и поле ввода, Enter отправляет, Shift+Enter — новая строка. */
 export function AssistantChat({ chat, onSend }: { chat: AssistantChat; onSend: (text: string) => void }) {
@@ -17,21 +18,37 @@ export function AssistantChat({ chat, onSend }: { chat: AssistantChat; onSend: (
     field.current?.focus({ preventScroll: true })
   }, [])
 
-  useEffect(() => {
+  const follow = useRef(true)
+  useLayoutEffect(() => {
     const node = list.current
-    if (node) node.scrollTop = node.scrollHeight
-  }, [chat.messages.length, chat.busy])
+    if (!node || !follow.current) return
+    const last = node.lastElementChild
+    node.scrollTop = last
+      ? Math.min(
+          node.scrollHeight - node.clientHeight,
+          last.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop,
+        )
+      : 0
+  }, [chat.messages.length, chat.error])
 
   const submit = () => {
     const text = draft.trim()
     if (!text || chat.busy) return
+    follow.current = true
     setDraft("")
     onSend(text)
   }
 
   return (
-    <div className="flex min-h-0 flex-col gap-2 pb-1">
-      <div ref={list} className="thin-scrollbar max-h-72 min-h-14 space-y-2 overflow-y-auto" aria-live="polite">
+    <div className="flex h-full min-h-0 flex-col gap-3 pb-1">
+      <div
+        ref={list}
+        onScroll={({ currentTarget: n }) => {
+          follow.current = n.scrollHeight - n.clientHeight - n.scrollTop < 32
+        }}
+        className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1 [overflow-anchor:none] [scrollbar-gutter:stable]"
+        aria-live="polite"
+      >
         {chat.messages.map((turn, index) => (
           <div key={index} className={cn("flex gap-2 text-[13px] leading-relaxed", turn.role === "user" && "justify-end")}>
             {turn.role === "assistant" && (
@@ -39,8 +56,10 @@ export function AssistantChat({ chat, onSend }: { chat: AssistantChat; onSend: (
                 <Sparkles className="size-3 text-highlight" />
               </span>
             )}
-            <div className={cn("min-w-0 max-w-[85%] break-words", turn.role === "user" && "rounded-xl bg-accent px-2.5 py-1.5")}>
-              <p className="whitespace-pre-wrap">{turn.text}</p>
+            <div
+              className={cn("min-w-0 break-words text-sm", turn.role === "user" ? "max-w-[85%] rounded-xl bg-accent px-3 py-2" : "flex-1")}
+            >
+              {turn.role === "user" ? <p className="whitespace-pre-wrap">{turn.text}</p> : <ChatMarkdown text={turn.text} />}
               {turn.boardHref && (
                 <Link to={turn.boardHref} className="mt-1 inline-block text-primary underline underline-offset-2">
                   {translate("Открыть доску")}
@@ -51,7 +70,7 @@ export function AssistantChat({ chat, onSend }: { chat: AssistantChat; onSend: (
         ))}
         {chat.busy && (
           <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> {translate("Помощник печатает…")}
+            <Loader2 className="size-4 motion-safe:animate-spin" /> {translate("Помощник печатает…")}
           </p>
         )}
         {chat.error && <p className="text-[12.5px] text-destructive">{chat.error}</p>}

@@ -86,6 +86,23 @@ it("отдельный чат выполняет шуточную замену �
   expect(editor.getMarkdown()).toContain("Без правок")
 })
 
+it("форматирует ответ в чате и не запускает HTML модели", async () => {
+  await openNote()
+  const text = "**Ответ** $x^2$\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n\n<script>alert(1)</script>"
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(aiAnswer(JSON.stringify({ kind: "reply", text })))
+  await act(async () => document.querySelector<HTMLButtonElement>(".assistant-chat-trigger")!.click())
+  await sendToChat("Объясни")
+  const chat = document.querySelector(".chat-prose")!
+  expect(chat.querySelector("strong")?.textContent).toBe("Ответ")
+  expect(chat.querySelector("td")?.textContent).toBe("1")
+  expect(chat.querySelector(".katex")).not.toBeNull()
+  expect(chat.querySelector("pre .hljs-keyword")?.textContent).toBe("const")
+  expect(chat.querySelector("script")).toBeNull()
+  const resize = document.querySelector<HTMLButtonElement>('[aria-label="Изменить размер чата"]')!
+  await act(async () => resize.click())
+  expect(resize.parentElement?.style.width).toBe("720px")
+})
+
 it("создаёт запрошенный HTML-виджет из чата без выделения текста", async () => {
   const editor = await openNote()
   const fetch = vi

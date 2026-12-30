@@ -31,7 +31,7 @@ import { CLOSED_ASSISTANT, NEW_CHAT, type AssistantChat, type AssistantView } fr
 import { chat } from "@/features/ai/client"
 import { loadAiKey } from "@/features/ai/keyStore"
 import { generateNoteBoard } from "@/features/ai/noteBoard"
-import { noteChatRequest, parseNoteChatAnswer } from "@/features/ai/noteChat"
+import { checkedChatAnswer, noteChatRequest } from "@/features/ai/noteChat"
 import {
   AI_TEXT_LIMIT,
   parseWidgetAnswer,
@@ -822,7 +822,15 @@ export function NoteEditor({
         ...history.map(({ role, text: body }) => ({ role, content: body })),
         { role: "user", content: text },
       ])
-      const answer = parseNoteChatAnswer(await chat(config, key, request.messages, { ...request, signal, rejectTruncated: true }))
+      const pins = useVault
+        .getState()
+        .pins.filter((p) => p.subjectId === note.subjectId)
+        .sort((a, b) => a.order - b.order)
+      const answer = await checkedChatAnswer(text, pins, (extra) => {
+        signal.throwIfAborted()
+        const messages = request.messages.map((m, i) => (i === 1 ? { ...m, content: m.content + extra } : m))
+        return chat(config, key, messages, { ...request, signal, rejectTruncated: true })
+      })
       if (signal.aborted || ed.isDestroyed) return
 
       let reply: string
@@ -833,6 +841,13 @@ export function NoteEditor({
         const changed = applyNoteChatEdits(ed, snapshot, answer.edits)
         reply = translate(changed ? "Конспект изменён." : "Конспект уже выглядит так. Ничего не изменилось.")
         if (changed) toast.success(reply, { action: aiUndoAction(ed) })
+      } else if (answer.kind === "addHints") {
+        for (const item of answer.pins) {
+          verify()
+          const pin = pins[item.number - 1]
+          await useVault.getState().updatePin(pin.id, { ...pin, hints: [...(pin.hints ?? []), ...item.hints] }, pin)
+        }
+        reply = translate("Подсказки добавлены. Обновлено закрепов: {0}.", answer.pins.length)
       } else if (answer.kind === "pins") {
         verify()
         const cards = answer.pins.map((item) => {

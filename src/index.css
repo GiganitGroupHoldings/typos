@@ -617,6 +617,100 @@
   .assistant-corner[data-placement="note"] .assistant-result {
     pointer-events: auto;
   }
+  .assistant-result[data-chat] {
+    --chat-limit: max(0px, calc(100dvh - var(--assistant-bottom) - var(--assistant-size) - 1rem));
+    width: 28rem;
+    min-width: min(19rem, 100%);
+    max-width: 100%;
+    height: 32rem;
+    min-height: min(16rem, var(--chat-limit));
+    max-height: var(--chat-limit);
+  }
+  .chat-prose {
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .chat-prose > * + * {
+    margin-top: 0.75em;
+  }
+  .chat-prose :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 650;
+    line-height: 1.35;
+    margin-top: 1.2em;
+  }
+  .chat-prose > :first-child {
+    margin-top: 0;
+  }
+  .chat-prose h1 {
+    font-size: 1.4em;
+  }
+  .chat-prose h2 {
+    font-size: 1.25em;
+  }
+  .chat-prose h3 {
+    font-size: 1.1em;
+  }
+  .chat-prose ul {
+    list-style: disc;
+  }
+  .chat-prose ol {
+    list-style: decimal;
+  }
+  .chat-prose :is(ul, ol) {
+    padding-left: 1.5em;
+  }
+  .chat-prose li + li {
+    margin-top: 0.3em;
+  }
+  .chat-prose blockquote {
+    border-left: 3px solid var(--highlight);
+    padding-left: 0.9em;
+  }
+  .chat-prose a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    color: var(--primary);
+  }
+  .chat-prose :not(pre) > code {
+    background: var(--accent);
+    border-radius: 0.3em;
+    padding: 0.1em 0.3em;
+    font-size: 0.92em;
+  }
+  .chat-prose table {
+    min-width: 100%;
+    font-size: 0.94em;
+  }
+  .chat-prose :is(td, th) {
+    border: 1px solid var(--border);
+    padding: 0.4em 0.65em;
+    text-align: left;
+    overflow-wrap: normal;
+  }
+  .chat-prose th {
+    background: var(--accent);
+  }
+  .chat-prose .katex-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-block: 0.3em;
+  }
+  .chat-prose :is(.hljs-keyword, .hljs-tag, .hljs-literal) {
+    color: #c4b5fd;
+  }
+  .chat-prose :is(.hljs-string, .hljs-attr) {
+    color: #86efac;
+  }
+  .chat-prose :is(.hljs-title, .hljs-built_in) {
+    color: #7dd3fc;
+  }
+  .chat-prose .hljs-number {
+    color: #fdba74;
+  }
+  .chat-prose .hljs-comment {
+    color: #a1a1aa;
+  }
   .assistant-corner[data-placement="note"][data-compact-fan] .assistant-fan li {
     justify-content: flex-start;
   }

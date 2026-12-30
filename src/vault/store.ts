@@ -67,7 +67,7 @@ interface VaultState extends repo.VaultData {
   discardIfEmpty: (id: string) => Promise<void>
   saveImage: (noteId: string, file: Blob) => Promise<string>
   createPin: (subjectId: string, input: repo.PinInput) => Promise<Pin>
-  updatePin: (id: string, input: repo.PinInput) => Promise<void>
+  updatePin: (id: string, input: repo.PinInput, expected?: Pin) => Promise<void>
 
   reorderPins: (subjectId: string, ids: string[]) => Promise<void>
   trashPin: (id: string) => Promise<Undo>
@@ -511,9 +511,10 @@ export const useVault = create<VaultState>()((set, get) => {
       return pin
     },
 
-    updatePin(id, input) {
+    updatePin(id, input, expected) {
       return enqueue(id, async () => {
         const pin = get().pins.find((p) => p.id === id)
+        if (expected && pin !== expected) throw new Error(translate("Закреп изменился. Проверь его и повтори запрос."))
         if (!pin) return
         const next = await repo.updatePin(need(), pin, input)
         set((s) => ({ pins: s.pins.map((p) => (p.id === id ? next : p)) }))

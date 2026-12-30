@@ -89,6 +89,9 @@ export function AssistantBall({
   const fan = useRef<HTMLUListElement>(null)
   const focusFirstTool = useRef(false)
   const chatting = chat?.open === true
+  const [size, setSize] = useState<{ width: number; height: number }>()
+  const drag = useRef<{ x: number; y: number } | null>(null)
+  const moved = useRef(false)
   const showFan = expanded && !open && !chatting
 
   useEffect(() => {
@@ -224,7 +227,44 @@ export function AssistantBall({
         })}
       </ul>
       {(open || chatting) && (
-        <section id={chatting ? `${id}-chat` : id} aria-label={chatting ? chat?.title : title} className="assistant-result glass">
+        <section
+          id={chatting ? `${id}-chat` : id}
+          aria-label={chatting ? chat?.title : title}
+          className="assistant-result glass"
+          data-chat={chatting || undefined}
+          style={chatting ? size : undefined}
+        >
+          {chatting && (
+            <button
+              type="button"
+              aria-label={translate("Изменить размер чата")}
+              title={translate("Потяни за угол или нажми, чтобы изменить размер")}
+              className="absolute top-0 right-0 z-10 size-7 cursor-nesw-resize touch-none text-muted-foreground hover:text-foreground"
+              onPointerDown={(e) => {
+                if (e.button !== 0) return
+                const box = e.currentTarget.parentElement!.getBoundingClientRect()
+                moved.current = false
+                drag.current = { x: box.width - e.clientX, y: box.height + e.clientY }
+                e.currentTarget.setPointerCapture(e.pointerId)
+              }}
+              onPointerMove={(e) => {
+                if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+                if (!moved.current && Math.abs(e.movementX) + Math.abs(e.movementY) === 0) return
+                moved.current = true
+                setSize({ width: Math.max(0, e.clientX + drag.current.x), height: Math.max(0, drag.current.y - e.clientY) })
+              }}
+              onLostPointerCapture={() => {
+                drag.current = null
+              }}
+              onClick={(e) => {
+                if (!moved.current || e.detail === 0) setSize(size ? undefined : { width: 720, height: 680 })
+              }}
+            >
+              <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                <path d="M9 5l14 14M15 5l8 8" />
+              </svg>
+            </button>
+          )}
           <header className="flex items-start gap-2 px-3.5 pt-3 pb-2">
             <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-highlight/15">
               <Sparkles className="size-3.5 text-highlight" />
@@ -238,11 +278,15 @@ export function AssistantBall({
               aria-label={translate("Закрыть")}
               onClick={close}
               className="-mt-1 -mr-1 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              style={chatting ? { marginRight: 16 } : undefined}
             >
               <X className="size-4" />
             </button>
           </header>
-          <div aria-live="polite" className="thin-scrollbar min-h-0 overflow-y-auto px-3.5 pb-3">
+          <div
+            aria-live={chatting ? undefined : "polite"}
+            className={chatting ? "min-h-0 flex-1 px-3.5 pb-3" : "thin-scrollbar min-h-0 overflow-y-auto px-3.5 pb-3"}
+          >
             {chatting ? chat?.children : children}
           </div>
         </section>
